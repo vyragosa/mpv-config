@@ -6,6 +6,7 @@
     "input.conf",
     "scripts/native-subtitle-hover.lua",
     "scripts/UndoRedo.lua",
+    "scripts/sub-pause.lua",
     "scripts/thumbfast.lua",
     "scripts/hold-to-speedup.lua",
     "scripts/autosubsync/main.lua",
@@ -15,6 +16,7 @@
     "scripts/autosubsync/subtitle.lua",
     "scripts/autosubsync/LICENSE",
     "script-opts/native-subtitle-hover.conf",
+    "script-opts/sub_pause.conf",
     "script-opts/autosubsync.conf",
     "script-opts/thumbfast.conf"
   ],
@@ -83,6 +85,7 @@
     "mpv.conf",
     "script-opts/autosubsync.conf",
     "script-opts/native-subtitle-hover.conf",
+    "script-opts/sub_pause.conf",
     "script-opts/thumbfast.conf",
     "scripts/autosubsync/autosubsync.lua",
     "scripts/autosubsync/helpers.lua",
@@ -92,6 +95,7 @@
     "scripts/autosubsync/subtitle.lua",
     "scripts/hold-to-speedup.lua",
     "scripts/native-subtitle-hover.lua",
+    "scripts/sub-pause.lua",
     "scripts/thumbfast.lua",
     "scripts/UndoRedo.lua"
   ]

@@ -1,6 +1,7 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "files": [
+    "conf.json",
     "mpv.conf",
     "input.conf",
     "scripts/native-subtitle-hover.lua",
@@ -16,5 +17,82 @@
     "script-opts/native-subtitle-hover.conf",
     "script-opts/autosubsync.conf",
     "script-opts/thumbfast.conf"
+  ],
+  "root_globs": [
+    "*.conf"
+  ],
+  "directories": [
+    {
+      "path": "scripts",
+      "extensions": [
+        ".lua",
+        ".js",
+        ".json",
+        ".conf",
+        ".ini",
+        ".txt",
+        ".md"
+      ],
+      "filenames": [
+        "LICENSE",
+        "COPYING",
+        "NOTICE"
+      ]
+    },
+    {
+      "path": "script-opts",
+      "extensions": [
+        ".conf",
+        ".json",
+        ".ini",
+        ".txt"
+      ]
+    },
+    {
+      "path": "fonts",
+      "extensions": [
+        ".ttf",
+        ".otf",
+        ".ttc",
+        ".otc",
+        ".woff",
+        ".woff2",
+        ".txt"
+      ],
+      "filenames": [
+        "LICENSE",
+        "COPYING",
+        "NOTICE"
+      ]
+    },
+    {
+      "path": "shaders",
+      "extensions": [
+        ".glsl",
+        ".hook",
+        ".hlsl",
+        ".conf",
+        ".json",
+        ".txt"
+      ]
+    }
+  ],
+  "snapshot_files": [
+    "conf.json",
+    "input.conf",
+    "mpv.conf",
+    "script-opts/autosubsync.conf",
+    "script-opts/native-subtitle-hover.conf",
+    "script-opts/thumbfast.conf",
+    "scripts/autosubsync/autosubsync.lua",
+    "scripts/autosubsync/helpers.lua",
+    "scripts/autosubsync/LICENSE",
+    "scripts/autosubsync/main.lua",
+    "scripts/autosubsync/menu.lua",
+    "scripts/autosubsync/subtitle.lua",
+    "scripts/hold-to-speedup.lua",
+    "scripts/native-subtitle-hover.lua",
+    "scripts/thumbfast.lua",
+    "scripts/UndoRedo.lua"
   ]
 }

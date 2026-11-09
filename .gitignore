@@ -1,0 +1,12 @@
+# Track only the portable player configuration listed below.
+*
+!.gitignore
+!README.md
+!mpv.conf
+!input.conf
+!scripts/
+!scripts/native-subtitle-hover.lua
+!script-opts/
+!script-opts/native-subtitle-hover.conf
+
+# Login data, diagnostics, caches and local additions remain untracked.

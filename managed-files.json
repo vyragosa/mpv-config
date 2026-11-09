@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "files": [
+    "mpv.conf",
+    "input.conf",
+    "scripts/native-subtitle-hover.lua",
+    "scripts/UndoRedo.lua",
+    "scripts/thumbfast.lua",
+    "scripts/hold-to-speedup.lua",
+    "scripts/autosubsync/main.lua",
+    "scripts/autosubsync/autosubsync.lua",
+    "scripts/autosubsync/helpers.lua",
+    "scripts/autosubsync/menu.lua",
+    "scripts/autosubsync/subtitle.lua",
+    "scripts/autosubsync/LICENSE",
+    "script-opts/native-subtitle-hover.conf",
+    "script-opts/autosubsync.conf",
+    "script-opts/thumbfast.conf"
+  ]
+}

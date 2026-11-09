@@ -1,12 +1,31 @@
-# Track only the portable player configuration listed below.
+# Only the explicitly managed personal configuration and its sync support.
 *
 !.gitignore
 !README.md
+!UPSTREAM.md
+!managed-files.json
+!sync_config.py
 !mpv.conf
 !input.conf
 !scripts/
 !scripts/native-subtitle-hover.lua
+!scripts/UndoRedo.lua
+!scripts/thumbfast.lua
+!scripts/hold-to-speedup.lua
+!scripts/autosubsync/
+!scripts/autosubsync/main.lua
+!scripts/autosubsync/autosubsync.lua
+!scripts/autosubsync/helpers.lua
+!scripts/autosubsync/menu.lua
+!scripts/autosubsync/subtitle.lua
+!scripts/autosubsync/LICENSE
 !script-opts/
 !script-opts/native-subtitle-hover.conf
+!script-opts/autosubsync.conf
+!script-opts/thumbfast.conf
+!licenses/
+!licenses/UndoRedo-BSD-2-Clause.txt
+!licenses/thumbfast-MPL-2.0.txt
 
-# Login data, diagnostics, caches and local additions remain untracked.
+# Credentials, conf.json, programs, caches, diagnostics, fixtures,
+# exported subtitle files and .sync-backups stay ignored.

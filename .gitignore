@@ -55,6 +55,7 @@
 # Authentication, generated files and private key files stay local.
 **/cred.json
 **/credentials.json
+**/users.json*
 **/*token*.json
 **/*.pem
 **/*.key

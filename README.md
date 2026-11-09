@@ -61,12 +61,25 @@ thumbfast создаёт кадры до 240×135 по запросу, вклю�
 Это настройка основного воспроизведения; у декодера миниатюр свои параметры в
 `script-opts/thumbfast.conf`.
 
-Комплект используется с библиотекой mpv 0.39 из Jellyfin MPV Shim. Текущие пути:
+Комплект проверен с Jellyfin MPV Shim **3.3.0** и mpv
+**v0.42.0-11-g8bc468896** (сборка shinchiro от 9 ноября 2026). Эта версия mpv
+установлена как основная библиотека Shim и как отдельный декодер thumbfast.
+Проверка обновления выполнена 10 ноября 2026.
+
+Чтобы сохранить привычную панель и совместимость с переводом/миниатюрами, в
+`conf.json` выбран `osc_style=custom`, а `mpv.conf` загружает штатный
+`trickplay-osc.lua` из установки Shim. Встроенный провайдер миниатюр исключён;
+используется персональный thumbfast. `start_minimized=true` сохраняет запуск
+в трее, библиотеку нового Shim можно открыть вручную.
+
+Текущие пути:
 
 - `curl.exe` в PATH — для перевода слов.
 - FFmpeg: `C:\Users\My\AppData\Local\Microsoft\WinGet\Links\ffmpeg.exe`.
 - ffsubsync 0.5.1: `D:\Docs\Documents\ChatGPT\mpv\.local\autosubsync\venv\Scripts\ffsubsync.exe`.
 - Декодер thumbfast: `D:\Docs\Documents\ChatGPT\mpv\.local\mpv-extras\mpv\mpv.exe`.
+- Основная библиотека: `C:\Program Files (x86)\Jellyfin MPV Shim\_internal\mpv-2.dll`.
+- Штатная панель: `C:\Program Files (x86)\Jellyfin MPV Shim\_internal\jellyfin_mpv_shim\trickplay-osc.lua`.
 - Внутренний обработчик миниатюр Shim, исключаемый через `scripts-remove`:
   `C:\Program Files (x86)\Jellyfin MPV Shim\_internal\jellyfin_mpv_shim\thumbfast.lua`.
 
@@ -103,7 +116,8 @@ git push origin HEAD:codex/mpv-config
 они были записаны самим экспортом; служебная документация остаётся в репозитории.
 Сам скрипт не меняет активный плеер и не отправляет коммиты.
 
-Авторизация Jellyfin (`cred.json`), токены, пароли и закрытые ключи остаются
+Авторизация Jellyfin (`cred.json`, `users.json` и его резервные копии), токены,
+пароли и закрытые ключи остаются
 локально. Кэш, логи, диагностика, тестовые ролики и сгенерированные субтитры также
 не входят в комплект. Перед отправкой просмотрите изменения настроек, особенно
 если добавляли HTTP-заголовки или ссылки с токенами.
@@ -118,7 +132,8 @@ git push origin HEAD:codex/mpv-config
 
 На другом ПК установите зависимости и исправьте пути `ffmpeg_path`,
 `ffsubsync_path`, `new_sub_directory`, `mpv_path`, а также путь `scripts-remove`
-к ресурсу установленного Shim. Для `new_sub_directory` нужна существующая
+к ресурсу установленного Shim и `scripts-append` к его панели. Для
+`new_sub_directory` нужна существующая
 абсолютная локальная папка: текущий autosubsync не раскрывает здесь `~~`.
 Настройки `conf.json` могут также содержать пути этого ПК. Авторизуйтесь в Jellyfin
 отдельно после установки.

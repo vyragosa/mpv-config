@@ -12,7 +12,8 @@ from urllib.parse import parse_qsl, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 MANIFEST = ROOT / "managed-files.json"
-FORBIDDEN = {"cred.json", "credentials.json", ".git", ".local", ".sync-backups",
+FORBIDDEN = {"cred.json", "credentials.json", "users.json", "users.json.bak",
+             ".git", ".local", ".sync-backups",
              "retimed-subtitles", "cache", "logs", "__pycache__"}
 DIRECTORIES = {"scripts", "script-opts", "fonts", "shaders"}
 SECRET_KEYS = {"accesstoken", "refreshtoken", "token", "apikey", "clientsecret",

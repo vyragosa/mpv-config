@@ -455,6 +455,32 @@ function Timeline:render()
 		end
 	end
 
+	-- Bookmarks sit below the chapter diamonds and share their preview.
+	local hovered_bookmark
+	if visibility > 0 and state.bookmarks and #state.bookmarks > 0 then
+		local radius = math.min(size / 3, 10 * state.scale)
+		local y, nearest = fby - radius, radius * radius
+		for _, entry in ipairs(state.bookmarks) do
+			if entry.time <= state.duration then
+				local x = clamp(bax + radius, t2x(entry.time), bbx - radius)
+				local d = (cursor.x - x)^2 + (cursor.y - y)^2
+				if not self.pressed and d <= nearest then
+					nearest, hovered_bookmark = d, entry
+				end
+				ass:icon(x, y, radius * 1.8, 'bookmark', {
+					color = config.color.match, border = 1, border_color = bg, opacity = visibility,
+				})
+			end
+		end
+		if hovered_bookmark then
+			self.is_hovered = true
+			hovered_chapter = hovered_bookmark
+			cursor:zone('primary_down', self, function()
+				mp.commandv('seek', hovered_bookmark.time, 'absolute+exact')
+			end)
+		end
+	end
+
 	-- Hovered time and chapter
 	local rendered_thumbnail = false
 	if (self.proximity_raw <= 0 or self.pressed or hovered_chapter) and not Elements:v('speed', 'dragging') then
@@ -514,7 +540,13 @@ function Timeline:render()
 		end
 
 		-- Chapter title
-		if config.opacity.chapters > 0 and #state.chapters > 0 then
+		if hovered_bookmark then
+			local title = hovered_bookmark.text ~= '' and hovered_bookmark.text or 'Закладка'
+			local opts = {size = self.font_size, bold = true, offset = tooltip_gap, margin = tooltip_gap}
+			local wrapped, lines = wrap_text(title, opts, 32)
+			opts.lines = lines
+			ass:tooltip(tooltip_anchor, ass_escape(wrapped), opts)
+		elseif config.opacity.chapters > 0 and #state.chapters > 0 then
 			local _, chapter = itable_find(state.chapters, function(c) return hovered_seconds >= c.time end,
 				#state.chapters, 1)
 			if chapter and not chapter.is_end_only then

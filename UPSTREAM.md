@@ -1,8 +1,20 @@
 # Источники и локальные изменения
 
-Проверено 28 декабря 2026 года на отдельном mpv `v0.42.0-38-gbcde6b93c` для Windows x64.
+Проверено 28 декабря 2026 года на отдельном mpv `v0.42.0-269-gafd386480` для Windows x64.
 [Сам mpv](https://mpv.io/installation/) устанавливается отдельно. При обновлении дополнений
 сохраняйте локальные правки и сверяйте снимок через `sync_config.py --check`.
+
+## Обновление плеера
+
+Использована [сборка shinchiro от 10 декабря 2026 года](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210).
+SHA-256 архива `mpv-x86_64-20261210-git-afd386480c.7z` равен
+`f91b579ecbbf620c7dcd4de100e5a79589fb5ea224e9d2e95c78c792d5eea63a`.
+
+[player-update.lua](scripts/player-update.lua) проверяет срок обновления при выходе.
+Параметр установщика `-PlayerDir` добавляет [сценарий обновления](windows/update-mpv.ps1),
+[ручной запуск](windows/updater.bat) и [начальные настройки](windows/settings.xml).
+Существующий файл настроек сохраняется. Сценарий сверяет архивы с опубликованными
+хешами релиза и заменяет только файлы плеера, документацию и выбранный FFmpeg.
 
 ## uosc
 
@@ -18,6 +30,10 @@ SHA-256 архива `uosc.zip` равен
 субтитров при появлении панели и миниатюры. Меню формируется из `input.conf`.
 В `main.lua` добавлена памятка по F8. Частота перерисовки панели ограничена
 60 Гц на дисплеях с высокой частотой обновления.
+
+Локальный модуль [bookmarks.lua](scripts/uosc/lib/bookmarks.lua) сохраняет
+время и текст реплик, формирует меню закладок. В `main.lua` подключены
+клавиши F6 и F7, в `elements/Timeline.lua` добавлены метки и подсказки.
 
 ## thumbfast
 
@@ -40,7 +56,7 @@ SHA-256 равен `ff7ce48f324044af84d3e351bdba3b26507260d0057368e532175db142b9
 недоступен, ffsubsync использует системную временную папку.
 
 Параметр `-WithSubtitleSync` в [install.ps1](install.ps1) загружает
-[FFmpeg 9.1 Essentials](https://github.com/GyanD/codexffmpeg/releases/tag/9.1)
+[FFmpeg N-129782-ga08586ab6](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210)
 и [ffsubsync 0.5.1 для Windows x64](https://github.com/smacke/ffsubsync/releases/tag/0.5.1).
 Контрольные суммы зафиксированы в установщике. Сами программы в Git не входят.
 

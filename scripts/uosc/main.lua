@@ -631,6 +631,7 @@ mp.register_event('file-loaded', function()
 	itable_delete_value(state.history, path)
 	state.history[#state.history + 1] = path
 	set_state('path', path)
+	if path and not is_protocol(path) then require('lib/bookmarks').load(path) end
 
 	-- Flash top bar on requested file types
 	for _, type in ipairs(config.top_bar_flash_on) do
@@ -826,6 +827,8 @@ bind_command('toggle-title', function() Elements:maybe('top_bar', 'toggle_title'
 bind_command('decide-pause-indicator', function() Elements:maybe('pause_indicator', 'decide') end)
 bind_command('menu', function() toggle_menu_with_items() end)
 bind_command('menu-blurred', function() toggle_menu_with_items({mouse_nav = true}) end)
+bind_command('bookmark', function() require('lib/bookmarks').add() end)
+bind_command('bookmarks', function() require('lib/bookmarks').open() end)
 bind_command('quick-help', function()
 	if Menu:is_open('quick-help') then return Menu:close() end
 	open_command_menu({type = 'quick-help', title = 'Клавиши и мышь', items = {
@@ -838,6 +841,8 @@ bind_command('quick-help', function()
 		{title = 'Отменить перемотку', hint = 'Ctrl+Z', value = 'script-binding UndoRedo/undo'},
 		{title = 'Вернуть перемотку', hint = 'Ctrl+Y', value = 'script-binding UndoRedo/redo'},
 		{title = 'Плейлист или папка', hint = 'Ctrl+P', value = 'script-binding uosc/items'},
+		{title = 'Добавить закладку', hint = 'F6', value = 'script-binding uosc/bookmark'},
+		{title = 'Мои закладки', hint = 'F7', value = 'script-binding uosc/bookmarks'},
 		{title = 'Повторить реплику', hint = 'Ctrl+R', value = 'script-binding sub_pause/replay'},
 		{title = 'Перевод по наведению', hint = 'Ctrl+I', value = 'script-message native-hover-toggle'},
 		{title = 'Синхронизация субтитров', hint = 'Ctrl+F6', value = 'script-binding autosubsync/autosubsync-menu'},

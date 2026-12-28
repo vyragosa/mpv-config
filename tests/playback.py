@@ -1,0 +1,385 @@
+"""Exercise a standalone Windows mpv through its input and JSON IPC interfaces."""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+import uuid
+import wave
+
+ROOT = Path(__file__).resolve().parents[1]
+POWERSHELL = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+def fixture(work, ffmpeg):
+    """Uneven gaps make the audio alignment unambiguous. One track is 1.2 s late."""
+    speech = """
+    $ErrorActionPreference='Stop'
+    Add-Type -AssemblyName System.Speech
+    $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+    try {
+        $english = $voice.GetInstalledVoices() | Where-Object {
+            $_.VoiceInfo.Culture.Name -like 'en-*' } | Select-Object -First 1
+        if ($english) { $voice.SelectVoice($english.VoiceInfo.Name) }
+        $voice.SetOutputToWaveFile((Join-Path $pwd 'voice.wav'))
+        $voice.Speak('The train arrives in the morning.')
+    } finally { $voice.Dispose() }
+    """
+    subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", speech],
+                   cwd=work, check=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+    cues_ms = (1000, 4400, 9300, 12100, 17600, 21200, 26800, 29800, 33300, 38800, 42800, 46300)
+    with wave.open(str(work / "voice.wav"), "rb") as voice, wave.open(str(work / "speech.wav"), "wb") as out:
+        out.setparams(voice.getparams())
+        rate, width = voice.getframerate(), voice.getnchannels() * voice.getsampwidth()
+        phrase = voice.readframes(min(voice.getnframes(), rate * 2))
+        for ms in cues_ms:
+            out.writeframes(b"\0" * (width * (rate * ms // 1000 - out.tell())))
+            out.writeframes(phrase)
+        out.writeframes(b"\0" * (width * (rate * 50 - out.tell())))
+
+    def timestamp(ms):
+        return f"00:00:{ms // 1000:02},{ms % 1000:03}"
+
+    for name, delay in [("late.srt", 1200), ("aligned.srt", 0)]:
+        cues = []
+        for i, ms in enumerate(cues_ms):
+            start = ms + delay
+            cues.append(f"{i+1}\n{timestamp(start)} --> {timestamp(start+1900)}\n"
+                        "The train arrives in the morning.\n\n")
+        (work / name).write_text("".join(cues), encoding="utf-8")
+    media = work / "Эпизод 01.mkv"
+    subprocess.run([
+        ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
+        "-f", "lavfi", "-i", "color=c=0x253b4c:s=960x540:r=24:d=50",
+        "-i", "speech.wav", "-i", "late.srt", "-i", "aligned.srt",
+        "-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "3:s",
+        "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=rus",
+        "-c:v", "libx264", "-threads", "3", "-preset", "ultrafast", "-g", "24",
+        "-c:a", "flac", "-c:s", "srt", media,
+    ], cwd=work, check=True, timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
+    return media
+
+
+def until(read, expected, seconds=3):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = read()
+        if expected(value):
+            return value
+        time.sleep(0.04)
+    raise AssertionError(f"Timed out waiting for {read}, last value {value!r}")
+
+
+class Player:
+    def __init__(self, pipe):
+        self.pipe = pipe
+
+    def command(self, *args):
+        self.pipe.write((json.dumps({"command": args}) + "\n").encode())
+        while True:
+            reply = json.loads(self.pipe.readline())
+            if "error" in reply:
+                if reply["error"] == "property unavailable" or (
+                    reply["error"] == "property not found" and args[0] == "get_property"
+                    and args[1].startswith("user-data/")
+                ):
+                    return None
+                if reply["error"] != "success":
+                    raise AssertionError((args, reply["error"]))
+                return reply.get("data")
+
+    def get(self, key):
+        return self.command("get_property", key)
+
+    def key(self, name):
+        self.command("keypress", name)
+
+    def expect(self, name, value):
+        until(lambda: self.get(name), lambda x: x == value)
+
+    def menu(self, name):
+        self.expect("user-data/uosc/menu/type", name)
+        # uosc publishes the menu name just before registering its keyboard input.
+        until(lambda: self.get("input-bindings"),
+              lambda keys: any("uosc/menu-esc" in key["cmd"] and key["priority"] >= 0
+                               for key in keys) == (name is not None))
+
+    def at(self, seconds):
+        until(lambda: self.get("time-pos"), lambda t: t is not None and abs(t - seconds) < 0.1)
+
+    def seek(self, seconds):
+        self.command("seek", seconds, "absolute+exact")
+        self.at(seconds)
+
+
+@contextmanager
+def player(work, media):
+    address = r"\\.\pipe\mpv-playback-" + uuid.uuid4().hex
+    startup = subprocess.STARTUPINFO()
+    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startup.wShowWindow = subprocess.SW_HIDE
+    proc = subprocess.Popen([
+        args.mpv, f"--config-dir={work / 'mpv'}", f"--input-ipc-server={address}",
+        f"--watch-later-dir={work}", "--no-save-position-on-quit", "--ao=null",
+        "--pause", "--no-terminal", "--no-media-controls", "--focus-on=never",
+        "--show-in-taskbar=no", "--geometry=960x540+8000+8000", "--", media,
+    ], startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW,
+        env={**os.environ, "TEMP": str(work), "TMP": str(work)})
+    try:
+        def connect():
+            if proc.poll() is not None:
+                raise RuntimeError(f"mpv exited with status {proc.returncode}")
+            try:
+                return open(address, "r+b", buffering=0)
+            except OSError:
+                return None
+
+        with until(connect, bool, 8) as pipe:
+            p = Player(pipe)
+            p.expect("vo-configured", True)
+            p.expect("sid", 1)
+            try:
+                yield p
+            finally:
+                p.command("quit")
+    finally:
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+class Playback(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        scratch = tempfile.TemporaryDirectory(prefix="mpv-playback-")
+        cls.addClassCleanup(scratch.cleanup)
+        cls.work = Path(scratch.name)
+        cls.config = cls.work / "mpv"
+        manifest = json.loads((ROOT / "managed-files.json").read_text(encoding="utf-8"))
+        for name in manifest["snapshot_files"]:
+            dest = cls.config / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, dest)
+        (cls.config / "tools").mkdir()
+        for name in ("ffmpeg.exe", "ffsubsync.exe"):
+            shutil.copyfile(args.tools / name, cls.config / "tools" / name)
+        (cls.config / "retimed-subtitles").mkdir()
+        cls.media = fixture(cls.work, cls.config / "tools/ffmpeg.exe")
+
+    def test_hold_temporarily_changes_speed_without_toggling_pause(self):
+        with player(self.work, self.media) as p:
+            p.command("set_property", "speed", 1.25)
+            p.command("mouse", 200, 150)
+            for key in ("SPACE", "MBTN_LEFT"):
+                p.command("keydown", key)
+                p.expect("speed", 2)
+                p.command("keyup", key)
+                p.expect("speed", 1.25)
+                self.assertTrue(p.get("pause"))
+            p.key("SPACE")
+            p.expect("pause", False)
+
+    def test_right_click_and_track_menu(self):
+        with player(self.work, self.media) as p:
+            p.key("MBTN_RIGHT")
+            p.menu("menu")
+            p.key("ESC")
+            p.menu(None)
+            p.key("F4")
+            p.menu("sub")
+            p.key("DOWN")
+            p.key("ENTER")
+            p.expect("sid", 2)
+
+    def test_undo_and_redo_across_layouts(self):
+        with player(self.work, self.media) as p:
+            p.seek(8)
+            time.sleep(0.7)  # End the initial scrubbing gesture.
+            p.key("RIGHT")
+            p.at(13)
+            p.key("Ctrl+я")
+            p.at(8)
+            p.key("Ctrl+y")
+            p.at(13)
+            p.key("Ctrl+Alt+z")
+            p.at(8)
+
+    def test_find_a_bookmarked_line_after_reopening_with_a_different_delay(self):
+        with player(self.work, self.media) as p:
+            p.seek(0.5)
+            p.key("F6")
+            p.command("set_property", "sub-delay", 0.4)
+            p.seek(3.75)
+            p.expect("sub-text", "The train arrives in the morning.")
+            p.key("F6")
+            p.key("F7")
+            p.menu("bookmarks")
+        with player(self.work, self.media) as p:
+            p.seek(22)
+            p.key("F7")
+            p.menu("bookmarks")
+            for letter in "train":
+                p.key(letter)
+            p.key("ENTER")
+            p.at(2.6)
+            self.assertTrue(p.get("pause"))
+
+    def test_bookmarks_are_unique_sorted_and_removable_without_subtitles(self):
+        clip = self.work / "Второй эпизод.mkv"
+        shutil.copyfile(self.media, clip)
+        with player(self.work, clip) as p:
+            p.command("set_property", "sid", "no")
+            p.expect("sid", False)
+            p.seek(27.5)
+            p.key("F6")
+            p.seek(9)
+            p.key("F6")
+            p.key("F6")
+            time.sleep(0.1)
+            p.seek(40)
+            p.key("F7")
+            p.menu("bookmarks")
+            p.key("ENTER")
+            p.at(9)
+            p.key("F7")
+            p.menu("bookmarks")
+            p.key("DEL")
+            p.key("ENTER")
+            p.at(27.5)
+
+    def test_clicking_a_timeline_bookmark_seeks_to_its_exact_time(self):
+        clip = self.work / "Метка.mkv"
+        shutil.copyfile(self.media, clip)
+        with player(self.work, clip) as p:
+            p.command("set_property", "sid", "no")
+            p.expect("sid", False)
+            p.seek(12.5)
+            p.key("F6")
+            time.sleep(0.15)
+        with player(self.work, clip) as p:
+            p.seek(35)
+            size = p.get("osd-dimensions")
+            # A normal seek five pixels to the right would overshoot the bookmark.
+            p.command("mouse", size["w"] // 4 + 5, size["h"] - 10)
+            time.sleep(0.3)
+            p.command("keydown", "MBTN_LEFT")
+            time.sleep(0.08)
+            p.command("keyup", "MBTN_LEFT")
+            p.at(12.5)
+            self.assertTrue(p.get("pause"))
+
+    def test_replay_respects_delay_and_disabled_subtitles(self):
+        with player(self.work, self.media) as p:
+            p.command("set_property", "sub-delay", 0.4)
+            p.seek(3.75)
+            p.expect("sub-text", "The train arrives in the morning.")
+            p.key("Ctrl+к")
+            p.expect("pause", False)
+            p.command("set_property", "pause", True)
+            self.assertAlmostEqual(p.get("time-pos"), 2.6, delta=0.25)
+            p.command("set_property", "sid", "no")
+            p.expect("sid", False)
+            p.key("Ctrl+r")
+            time.sleep(0.15)
+            self.assertTrue(p.get("pause"))
+
+    def test_thumbnail_appears_on_hover_and_is_released(self):
+        with player(self.work, self.media) as p:
+            pid = p.get("pid")
+            thumb = self.work / f"thumbfast.out{pid}.bgra"
+
+            def decoders():
+                return subprocess.check_output([
+                    POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
+                    f"""Get-CimInstance Win32_Process -Filter "Name='mpv.exe' AND ParentProcessId={pid}" |
+                        Select-Object -ExpandProperty ProcessId""",
+                ], timeout=6, creationflags=subprocess.CREATE_NO_WINDOW).split()
+
+            self.assertFalse(thumb.exists())
+            self.assertFalse(decoders())
+            size = p.get("osd-dimensions")
+            p.command("mouse", size["w"] // 2, size["h"] - 4)
+            until(lambda: thumb.stat().st_size if thumb.is_file() else 0, lambda n: n > 4096, 7)
+            self.assertEqual(len(decoders()), 1)
+            p.command("mouse", 120, 120)
+            time.sleep(14.5)
+            until(decoders, lambda running: not running, 6)
+        self.assertFalse(thumb.exists())
+
+    def test_word_hover_and_translation_cache(self):
+        with player(self.work, self.media) as p:
+            p.seek(3)
+            p.expect("sub-text", "The train arrives in the morning.")
+            p.key("Ctrl+ш")
+            state = "user-data/native-hover/"
+            words = until(lambda: p.get(state + "geometry/words"), bool)
+            box = next(w["rect"] for w in words if w["text"] == "train")
+            self.assertEqual(p.get(state + "request_count"), 0)
+            if args.online:
+                for _ in range(2):
+                    p.command("mouse", int((box["x0"] + box["x1"]) / 2),
+                              int((box["y0"] + box["y1"]) / 2))
+                    text = until(lambda: p.get(state + "translation"), bool, 12)
+                    self.assertRegex(text, "[а-яА-Я]")
+                    self.assertEqual(p.get(state + "request_count"), 1)
+                    p.command("mouse", 100, 100)
+                    p.expect(state + "word", "")
+            p.key("Ctrl+i")
+            p.expect(state + "enabled", False)
+
+    def test_alignment_creates_a_new_selected_track_and_keeps_originals(self):
+        output = self.config / "retimed-subtitles"
+        with player(self.work, self.media) as p:
+            saved = {}
+            for mode, steps in (("manual", 2), ("reference", 1), ("audio", 0)):
+                with self.subTest(mode=mode):
+                    p.command("set_property", "sid", 1)
+                    p.expect("sid", 1)
+                    if mode == "manual":
+                        p.command("set_property", "sub-delay", 0.75)
+                    p.key("Ctrl+F6")
+                    p.menu("autosubsync")
+                    for _ in range(steps):
+                        p.key("DOWN")
+                    p.key("ENTER")
+                    if mode == "reference":
+                        # The reference list replaces the main menu with the same type.
+                        time.sleep(0.3)
+                        p.menu("autosubsync")
+                        p.key("ENTER")
+                    track = until(lambda: p.get("current-tracks/sub"),
+                                  lambda t: t and t.get("external"), 45)
+                    result = Path(track["external-filename"])
+                    self.assertEqual(result.parent, output)
+                    self.assertNotIn(result, saved)
+                    saved[result] = result.read_bytes()
+                    lines = result.read_text(encoding="utf-8-sig").splitlines()
+                    self.assertEqual(lines.count("The train arrives in the morning."), 12)
+                    start = float(lines[1].split()[0].split(":")[-1].replace(",", "."))
+                    if mode == "manual":
+                        self.assertAlmostEqual(start, 2.95, places=2)
+                    else:
+                        self.assertAlmostEqual(start, 1.0, delta=0.45)
+                    p.expect("sub-delay", 0)
+                    for path, original in saved.items():
+                        self.assertEqual(path.read_bytes(), original)
+                    ids = [t["id"] for t in p.get("track-list") if t["type"] == "sub"]
+                    self.assertEqual(ids[:2], [1, 2])
+                    self.assertEqual(len(ids), 2 + len(saved))
+        until(lambda: list((self.config / "tools").glob("mpv-sync-*")), lambda dirs: not dirs, 10)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("mpv", type=Path)
+    cli.add_argument("--tools", type=Path, default=Path(os.environ["APPDATA"]) / "mpv/tools")
+    cli.add_argument("--online", action="store_true", help="Translate the sample word 'train' via Google")
+    args, remaining = cli.parse_known_args()
+    unittest.main(argv=[__file__, *remaining], verbosity=2)

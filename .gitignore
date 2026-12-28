@@ -11,6 +11,10 @@
 !install.ps1
 !tests/
 !tests/*.py
+!windows/
+!windows/update-mpv.ps1
+!windows/updater.bat
+!windows/settings.xml
 !/*.conf
 !scripts/
 !scripts/**/
@@ -71,3 +75,4 @@
 **/__pycache__/
 /.sync-backups/
 /retimed-subtitles/
+bookmarks.json*

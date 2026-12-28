@@ -11,7 +11,7 @@ local options = {
     tooltip_max_width = 560,
     highlight_enabled = true,
     highlight_color = '#5082D8CC', -- AARRGGBB
-    show_shortcuts = true,
+    show_shortcuts = false,
 }
 require 'mp.options'.read_options(options, 'native-subtitle-hover')
 
@@ -447,7 +447,11 @@ local function translate(target)
             draw_tooltip(meaning(entry, target))
         else
             status = 'unavailable'
-            draw_tooltip(target.line and 'Перевод недоступен. F5 для повтора' or 'Перевод недоступен. Выберите слово ещё раз')
+            local message = 'Перевод недоступен'
+            if options.show_shortcuts then
+                message = message .. (target.line and '. F5 для повтора' or '. Выберите слово ещё раз')
+            end
+            draw_tooltip(message)
         end
         publish()
     end)
@@ -455,7 +459,7 @@ local function translate(target)
     pending = mp.add_timeout(0.35, function()
         pending = nil
         if request ~= handle or hovered ~= target then return end
-        draw_tooltip('Перевожу…')
+        draw_tooltip('⋯')
         publish()
     end)
     publish()

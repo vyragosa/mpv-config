@@ -20,6 +20,7 @@ local lines, geometry, measurements = {}, {}, {}
 local caption, translation = '', ''
 local cue_start, cue_track
 local hovered, pending, request
+local menu_open, pinned = false, false
 local cache, cache_entries, request_count = {}, 0, 0
 local status = 'disabled'
 
@@ -58,11 +59,17 @@ local function contains(rect, x, y)
 end
 
 local function publish()
+    local note
+    if status == 'translated' and hovered and translation ~= '' then
+        note = utils.format_json({start=cue_start, track=cue_track,
+            text=hovered.line and translation or hovered.lookup .. ' — ' .. translation})
+    end
     mp.set_property_native('user-data/native-hover', {
-        enabled = enabled, status = status, request_count = request_count,
+        enabled = enabled, status = status, request_count = request_count, note = note,
         mode = hovered and (hovered.line and 'line' or 'word') or '',
         source = hovered and hovered.lookup or '',
         cue_start = hovered and cue_start, cue_track = hovered and cue_track,
+        first = hovered and hovered.first,
         geometry = geometry, word = hovered and hovered.text or '',
         translation = status == 'translated' and translation or '', highlight_rect = highlight_rect or {},
     })
@@ -90,7 +97,7 @@ end
 
 local function draw_highlight()
     clear_highlight()
-    if not options.highlight_enabled or not hovered or hovered.line then return end
+    if menu_open or not options.highlight_enabled or not hovered or hovered.line then return end
     local value = options.highlight_color:gsub('^#', '')
     if #value == 6 then value = '40' .. value end
     if #value ~= 8 or not value:match('^%x+$') then value = '5082D8CC' end
@@ -108,14 +115,30 @@ local function draw_highlight()
     highlight_rect = {x0=x0,y0=y0,x1=x1,y1=y1}
 end
 
+local dismiss_bound = false
+local function release_escape()
+    if dismiss_bound then
+        mp.remove_key_binding('dismiss')
+        dismiss_bound = false
+    end
+end
+
 local function leave_caption()
+    release_escape()
     if pending then pending:kill(); pending = nil end
     if request then mp.abort_async_command(request); request = nil end
-    hovered = nil
+    hovered, pinned = nil, false
     clear_tooltip()
     clear_highlight()
     status = enabled and 'ready' or 'disabled'
     publish()
+end
+
+local function enable_escape()
+    if not menu_open and not dismiss_bound then
+        mp.add_forced_key_binding('ESC', 'dismiss', leave_caption)
+        dismiss_bound = true
+    end
 end
 
 local function bounds(text, tags)
@@ -213,6 +236,7 @@ local function rebuild_geometry()
     local max_width = 0
     for _, line in ipairs(raw_lines) do max_width = math.max(max_width, advance(line, tags)) end
     local justify = mp.get_property('sub-justify', 'auto')
+    local offset, count = 0, 0
     for index, text in ipairs(raw_lines) do
         local line_width = advance(text, tags)
         local x = (area_left+area_right-line_width)/2
@@ -234,10 +258,12 @@ local function rebuild_geometry()
                 local from = advance(text:sub(1, first-1), tags)
                 local to = advance(text:sub(1, last), tags)
                 local rect = {x0=x+from-3, x1=x+to+3, y0=y0, y1=y1}
-                row.words[#row.words+1] = {text=word, lookup=word, rect=rect}
+                count = count + 1
+                row.words[#row.words+1] = {text=word, lookup=word, rect=rect, index=count, first=offset+first}
             end
         end
         lines[#lines+1] = row
+        offset = offset + #text + 1
     end
     geometry.line_height = line_height
     geometry.line_rects = {}
@@ -248,18 +274,31 @@ local function rebuild_geometry()
         geometry.caption_rect.x1 = math.max(geometry.caption_rect.x1, row.rect.x1)
         geometry.line_rects[#geometry.line_rects+1] = row.rect
         for _, word in ipairs(row.words) do
-            geometry.words[#geometry.words+1] = {text=word.text, lookup=word.lookup, rect=word.rect}
+            geometry.words[#geometry.words+1] = word
         end
     end
 end
 
 local function draw_tooltip(text)
     if not hovered or text == '' then clear_tooltip(); return end
+    translation = text
+    if menu_open then return end
     local width, height = geometry.width, geometry.height
-    local size = math.max(17, options.tooltip_font_size * height / 720)
-    local pad, gap = size * 0.68, size * 0.5
-    local limit = math.min(math.max(240, options.tooltip_max_width * height / 720), width - 2*(pad+gap))
-    if limit < 1 then return end
+    local size = math.max(height < 240 and 17 or 19, options.tooltip_font_size * height / 720)
+    local pad, gap = size * 0.64, math.min(size * 0.42, height * 0.021)
+    local margins = mp.get_property_native('user-data/osc/margins', {})
+    local top, bottom = height * (margins.t or 0), height * (1 - (margins.b or 0))
+    -- uosc gives the right-hand volume bar's left edge as a fraction of the window.
+    local left, right = width * (margins.l or 0), width * ((margins.r or 0) > 0 and margins.r or 1)
+    local block = geometry.caption_rect
+    local above, below = block.y0 - top - 2*gap, bottom - block.y1 - 2*gap
+    local room = math.max(above, below)
+    local limit = math.min(math.max(360, options.tooltip_max_width * height / 720), right-left-2*(pad+gap))
+    if room < size or limit < 1 then
+        tooltip:remove()
+        geometry.tooltip_rect = nil
+        return
+    end
     local font = mp.get_property('osd-font', 'Segoe UI'):gsub('[{}\\\r\n]', '')
     local rows, content_width, content_height = {}, 0, 0
     local function add(text_value, scale, color, bold, hint)
@@ -269,7 +308,7 @@ local function draw_tooltip(text)
         local function push(line, line_width)
             if hint and line_width > limit then return end
             local value = escape(line)
-            if hint then value = value:gsub('(F[56])', '{\\1c&HCCD882&}%1{\\1c&H' .. color .. '&}') end
+            if hint then value = value:gsub('(F[569])', '{\\1c&HCCD882&}%1{\\1c&H' .. color .. '&}') end
             local h = fs * 1.12
             content_height = content_height + (hint and size * 0.23 or 0)
             rows[#rows+1] = {style=style, color=color, value=value, y=content_height + h/2, width=line_width}
@@ -299,20 +338,17 @@ local function draw_tooltip(text)
     if hovered.line or not success then primary, alternatives = nil, nil end
     add(primary or text, 1, 'F8F6F4', success and not hovered.line)
     if alternatives then add(alternatives, 0.88, 'DFD7CE') end
-    if success and options.show_shortcuts then
-        add(hovered.line and 'F5  Скрыть      F6  Сохранить' or 'F5  Вся реплика      F6  Сохранить',
-            0.78, 'D7CFC5', false, true)
+    if success and options.show_shortcuts and content_height + 2*gap + size*1.16 <= room then
+        local action = hovered.line and 'F5  Скрыть' or 'F5  Реплика'
+        local anki = mp.get_property_native('user-data/mpvacious/port') and '     F9  Anki' or ''
+        add(action .. '     F6  Закладка' .. anki, 0.82, 'D7CFC5', false, true)
     end
 
-    local block = geometry.caption_rect
-    local above, below = block.y0 - 2*gap, height - block.y1 - 2*gap
-    local room = math.max(above, below)
-    if room < size then return end
     local scale = math.min(1, room / (content_height + 2*gap))
     local box_width, box_height = (content_width + 2*pad)*scale, (content_height + 2*gap)*scale
     local x = (hovered.rect.x0 + hovered.rect.x1 - box_width)/2
-    x = math.max(gap, math.min(x, width - box_width - gap))
-    local y = above >= box_height and block.y0-gap-box_height or block.y1+gap
+    x = math.max(left + gap, math.min(x, right - box_width - gap))
+    local y = (above >= box_height or above >= below) and block.y0-gap-box_height or block.y1+gap
     local events = {rounded_box(x, y, x+box_width, y+box_height, size*0.44, '211B17', 10)}
     for _, row in ipairs(rows) do
         events[#events+1] = string.format(
@@ -323,7 +359,6 @@ local function draw_tooltip(text)
     tooltip.res_x, tooltip.res_y = width, height
     tooltip.data = table.concat(events, '\n')
     tooltip:update()
-    translation = text
     geometry.tooltip_rect = {x0=x, y0=y, x1=x+box_width, y1=y+box_height}
 end
 
@@ -333,6 +368,59 @@ end
 
 local function cache_key(target)
     return (target.line and 'line:' or 'word:') .. target.lookup
+end
+
+-- Keep dictionary results independent of the current occurrence. Use only
+-- local context to order already returned meanings of an ambiguous word.
+local english_hint = {a='noun', an='noun', the='noun', i='verb', we='verb', they='verb', you='verb'}
+
+local function meaning(entry, target)
+    local preferred
+    if target.first and entry.noun and entry.verb then
+        local text = caption:gsub('%s+', ' '):gsub('^ ', '')
+        local previous = text:sub(1, target.first - 1):match('(%a+) $')
+        if previous then preferred = entry[english_hint[previous:lower()]] end
+    end
+    local values, seen = {}, {}
+    local function add(value)
+        if value and value ~= '' and not seen[value] and #values < 3 then
+            values[#values+1], seen[value] = value, true
+        end
+    end
+    add(preferred)
+    add(entry.primary)
+    for _, value in ipairs(entry.alternatives) do add(value) end
+    return table.concat(values, ' · ')
+end
+
+local function parse_translation(json, target)
+    local data = utils.parse_json(json)
+    if type(data) ~= 'table' or type(data[1]) ~= 'table' then return end
+    local pieces = {}
+    for _, piece in ipairs(data[1]) do
+        if type(piece) == 'table' and type(piece[1]) == 'string' then pieces[#pieces+1] = piece[1] end
+    end
+    local entry = {primary=table.concat(pieces), alternatives={}}
+    -- English articles can have an empty, successful Russian translation.
+    -- Explain their role instead of reporting a network failure.
+    if entry.primary == '' and not target.line and data[3] == 'en' and options.target_lang == 'ru' then
+        local word = target.lookup:lower()
+        if word == 'the' then entry.primary = 'определённый артикль' end
+        if word == 'a' or word == 'an' then entry.primary = 'неопределённый артикль' end
+    end
+    if not target.line and type(data[2]) == 'table' then
+        for _, group in ipairs(data[2]) do
+            local value = type(group) == 'table' and type(group[2]) == 'table' and group[2][1]
+            if type(value) == 'string' then
+                entry.alternatives[#entry.alternatives+1] = value
+                if data[3] == 'en' and (group[1] == 'noun' or group[1] == 'verb') then
+                    entry[group[1]] = value
+                end
+            end
+        end
+    end
+    if entry.primary == '' and #entry.alternatives == 0 then return end
+    return entry
 end
 
 local function translate(target)
@@ -350,38 +438,16 @@ local function translate(target)
         if handle ~= request or hovered ~= target then return end
         request = nil
         if pending then pending:kill(); pending = nil end
-        local pieces = {}
-        if success and result and result.status == 0 then
-            local data = utils.parse_json(result.stdout or '')
-            if type(data)=='table' and type(data[1])=='table' then
-                for _, piece in ipairs(data[1]) do
-                    if type(piece)=='table' and type(piece[1])=='string' then pieces[#pieces+1]=piece[1] end
-                end
-                -- Include common alternatives for ambiguous words, without sending the sentence.
-                local primary = table.concat(pieces)
-                local seen = {[primary] = true}
-                if not target.line and primary ~= '' and type(data[2]) == 'table' then
-                    for _, group in ipairs(data[2]) do
-                        local alternative = type(group) == 'table' and type(group[2]) == 'table' and group[2][1]
-                        if type(alternative) == 'string' and not seen[alternative] then
-                            seen[alternative] = true
-                            pieces[#pieces+1] = ' · ' .. alternative
-                            if #pieces >= 3 then break end
-                        end
-                    end
-                end
-            end
-        end
-        local text = table.concat(pieces)
-        if text ~= '' then
+        local entry = success and result and result.status == 0 and parse_translation(result.stdout or '', target)
+        if entry then
             if cache_entries >= 512 then cache, cache_entries = {}, 0 end
-            cache[cache_key(target)] = text
+            cache[cache_key(target)] = entry
             cache_entries = cache_entries + 1
             status = 'translated'
-            draw_tooltip(text)
+            draw_tooltip(meaning(entry, target))
         else
             status = 'unavailable'
-            draw_tooltip(target.line and 'Перевод недоступен. F5 для повтора' or 'Перевод недоступен. Наведите ещё раз')
+            draw_tooltip(target.line and 'Перевод недоступен. F5 для повтора' or 'Перевод недоступен. Выберите слово ещё раз')
         end
         publish()
     end)
@@ -406,15 +472,16 @@ local function word_at(mouse)
     end
 end
 
-local function select_target(target)
+local function select_target(target, keyboard)
     leave_caption()
     if not target then return end
-    hovered = target
+    hovered, pinned = target, keyboard
+    enable_escape()
     draw_highlight()
     local saved = cache[cache_key(target)]
     if saved then
         status = 'translated'
-        draw_tooltip(saved)
+        draw_tooltip(meaning(saved, target))
     elseif target.line then
         return translate(target)
     else
@@ -425,9 +492,11 @@ local function select_target(target)
 end
 
 local function mouse_changed(_, mouse)
-    if not enabled or (hovered and hovered.line) then return end
+    if not enabled or menu_open or (hovered and hovered.line) then return end
+    if mp.get_property_native('user-data/uosc/menu/type') then return end
     local word = word_at(mouse)
-    if word and mp.get_property_native('user-data/uosc/menu/type') then word = nil end
+    if pinned and not word then return end
+    pinned = false
     if hovered == word or (hovered and word and hovered.rect == word.rect) then return end
     select_target(word)
 end
@@ -440,14 +509,26 @@ local function refresh()
     local start, track = mp.get_property_number('sub-start'), mp.get_property('sid')
     local same_cue = text == caption and start == cue_start and track == cue_track
     caption, cue_start, cue_track = text, start, track
+    menu_open = not not mp.get_property_native('user-data/uosc/menu/type')
     rebuild_geometry()
     -- A layout change may move a tooltip, but a new cue under a parked
     -- pointer must never initiate a lookup.
-    if same_cue and hovered and not mp.get_property_native('user-data/uosc/menu/type') then
-        local word = word_at(mp.get_property_native('mouse-pos'))
-        local rect = hovered.line and geometry.caption_rect or (word and word.lookup == hovered.lookup and word.rect)
+    if same_cue and hovered then
+        -- A menu hides the overlay but keeps the selection for its bookmark
+        -- and Anki commands. Never follow the pointer through menu rows.
+        if menu_open then
+            pinned = true
+            release_escape()
+            tooltip:remove()
+            geometry.tooltip_rect = nil
+            clear_highlight()
+            return publish()
+        end
+        local word = pinned and (geometry.words or {})[hovered.index] or word_at(mp.get_property_native('mouse-pos'))
+        local rect = hovered.line and geometry.caption_rect or (word and word.index == hovered.index and word.rect)
         if rect then
             hovered.rect = rect
+            enable_escape()
             draw_highlight()
             if translation ~= '' then draw_tooltip(translation) end
             publish()
@@ -466,13 +547,14 @@ end
 
 local function set_enabled(value)
     enabled = value
+    menu_open = false
     if enabled then
         mp.observe_property('mouse-pos', 'native', mouse_changed)
         for _, property in ipairs({
             'sub-text','sub-start','osd-dimensions','sid','sub-font','sub-font-size','sub-scale','sub-pos',
             'sub-margin-x','sub-margin-y','sub-margin-y-offset','sub-align-x','sub-align-y','sub-justify',
             'sub-scale-by-window','sub-scale-with-window','sub-use-margins','sub-bold',
-            'sub-italic','sub-spacing','sub-visibility','user-data/uosc/menu/type',
+            'sub-italic','sub-spacing','sub-visibility','user-data/uosc/menu/type','user-data/osc/margins',
         }) do mp.observe_property(property, 'native', schedule_refresh) end
     else
         mp.unobserve_property(mouse_changed)
@@ -485,8 +567,18 @@ end
 
 mp.register_script_message('native-hover-toggle', function()
     set_enabled(not enabled)
-    mp.osd_message(enabled and 'Перевод по наведению включён' or 'Перевод по наведению выключен', 1)
+    mp.osd_message(enabled and 'Наведите на слово   ·   F5 реплика   ·   F8 помощь' or 'Перевод выключен', 1.8)
 end)
+mp.register_script_message('native-hover-word', function(direction)
+    if not enabled then return mp.osd_message('Сначала включите перевод   ·   Ctrl+I', 2) end
+    refresh()
+    local words = geometry.words or {}
+    if #words == 0 then return mp.osd_message('Нет видимой текстовой реплики', 2) end
+    local step = direction == 'previous' and -1 or 1
+    local index = hovered and hovered.index or (step == 1 and 0 or 1)
+    select_target(words[(index + step - 1) % #words + 1], true)
+end)
+
 mp.register_script_message('native-hover-line', function()
     if not enabled then return mp.osd_message('Сначала включите перевод   ·   Ctrl+I', 2) end
     if hovered and hovered.line and status ~= 'unavailable' then return leave_caption() end

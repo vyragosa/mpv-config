@@ -115,6 +115,7 @@ class Player:
     def seek(self, seconds):
         self.command("seek", seconds, "absolute+exact")
         self.at(seconds)
+        self.expect("seeking", False)
 
     def point_at(self, word):
         words = until(lambda: self.get("user-data/native-hover/geometry/words"),
@@ -162,26 +163,34 @@ def player(work, media, *options):
             proc.wait()
 
 
+def install_fixture(work, tools, *, align=False):
+    config = work / "mpv"
+    manifest = json.loads((ROOT / "managed-files.json").read_text(encoding="utf-8"))
+    for name in manifest["snapshot_files"]:
+        dest = config / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, dest)
+    (config / "tools").mkdir()
+    shutil.copyfile(tools / "ffmpeg.exe", config / "tools/ffmpeg.exe")
+    if align:
+        shutil.copyfile(tools / "ffsubsync.exe", config / "tools/ffsubsync.exe")
+        (config / "retimed-subtitles").mkdir()
+    return config
+
+
 class Playback(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         scratch = tempfile.TemporaryDirectory(prefix="mpv-playback-")
         cls.addClassCleanup(scratch.cleanup)
         cls.work = Path(scratch.name)
-        cls.config = cls.work / "mpv"
-        manifest = json.loads((ROOT / "managed-files.json").read_text(encoding="utf-8"))
-        for name in manifest["snapshot_files"]:
-            dest = cls.config / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / name, dest)
-        (cls.config / "tools").mkdir()
-        for name in ("ffmpeg.exe", "ffsubsync.exe"):
-            shutil.copyfile(args.tools / name, cls.config / "tools" / name)
-        (cls.config / "retimed-subtitles").mkdir()
+        cls.config = install_fixture(cls.work, args.tools, align=True)
         cls.media = fixture(cls.work, cls.config / "tools/ffmpeg.exe")
 
     def test_hold_temporarily_changes_speed_without_toggling_pause(self):
-        with player(self.work, self.media) as p:
+        # A Windows focus change injects a key-up even into an offscreen mpv.
+        # Keep the real input bindings and isolate this timed hold from the desktop.
+        with player(self.work, self.media, "--vo=null") as p:
             p.command("set_property", "speed", 1.25)
             p.command("mouse", 200, 150)
             for key in ("SPACE", "MBTN_LEFT"):
@@ -270,6 +279,47 @@ class Playback(unittest.TestCase):
             p.key("DEL")
             p.key("ENTER")
             p.at(27.5)
+
+    def test_bookmark_captures_the_keypress_before_an_immediate_seek(self):
+        # Queue real mpv input during one busy UI event. No change to the
+        # regular test profile, menu handlers or bookmark implementation.
+        uosc = self.work / "busy" / "uosc"
+        shutil.copytree(self.config / "scripts/uosc", uosc)
+        with (uosc / "main.lua").open("a", encoding="utf-8") as script:
+            script.write("""
+mp.register_script_message('mark-then-seek', function()
+    mp.commandv('keypress', 'F6')
+    mp.commandv('seek', '9', 'absolute+exact')
+    local deadline = mp.get_time() + 0.25
+    while mp.get_time() < deadline and math.abs(mp.get_property_number('time-pos', 0) - 9) > 0.1 do end
+end)
+""")
+        clip = self.work / "Быстрая перемотка.mkv"
+        shutil.copyfile(self.media, clip)
+        with player(self.work, clip, "--load-scripts=no", f"--script={uosc}") as p:
+            p.command("set_property", "sid", "no")
+            p.expect("sid", False)
+            p.seek(27.5)
+            p.command("script-message-to", "uosc", "mark-then-seek")
+            p.at(9)
+            p.key("F7")
+            p.menu("bookmarks")
+            p.key("ENTER")
+            p.at(27.5)
+
+    def test_bookmark_during_seek_waits_for_the_current_subtitle(self):
+        clip = self.work / "Момент перехода.mkv"
+        shutil.copyfile(self.media, clip)
+        with player(self.work, clip) as p:
+            # mpv can report the destination before decoding the new subtitle.
+            p.command("seek", 3, "absolute+exact")
+            p.key("F6")
+            p.expect("sub-start", 2.2)
+            p.expect("seeking", False)
+            p.key("F7")
+            p.menu("bookmarks")
+            p.key("ENTER")
+            p.at(2.2)
 
     def test_clicking_a_timeline_bookmark_seeks_to_its_exact_time(self):
         clip = self.work / "Метка.mkv"
@@ -477,6 +527,32 @@ class Playback(unittest.TestCase):
             p.key("ENTER")
             p.at(0.5)
 
+    def test_bookmark_from_both_menus_keeps_the_selected_translation(self):
+        if not args.online:
+            self.skipTest("Use --online to translate a synthetic word")
+        for key, menu, search in [("F1", "menu", "закладку"), ("F8", "quick-help", "переводом")]:
+            clip = self.work / f"Закладка {key}.mkv"
+            shutil.copyfile(self.media, clip)
+            with self.subTest(menu=menu), player(self.work, clip) as p:
+                p.seek(3)
+                p.key("Ctrl+i")
+                p.point_at("train")
+                text = until(lambda: p.get("user-data/native-hover/translation"), bool, 12)
+                p.key(key)
+                p.menu(menu)
+                for letter in search:
+                    p.key(letter)
+                p.key("ENTER")
+                p.menu(None)
+                p.seek(14)
+                p.key("F7")
+                p.menu("bookmarks")
+                for letter in text.split()[0][:5]:
+                    p.key(letter)
+                p.key("ENTER")
+                p.at(2.2)
+                self.assertTrue(p.get("pause"))
+
     def test_word_hover_and_translation_cache(self):
         with player(self.work, self.media) as p:
             p.seek(3)
@@ -501,6 +577,116 @@ class Playback(unittest.TestCase):
                 self.assertFalse(p.get("pause"))
             p.key("Ctrl+i")
             p.expect(state + "enabled", False)
+
+    def test_menu_keeps_the_chosen_word_only_for_this_cue(self):
+        if not args.online:
+            self.skipTest("Use --online to translate a synthetic word")
+        with player(self.work, self.media) as p:
+            state = "user-data/native-hover/"
+            p.seek(3)
+            p.key("Ctrl+i")
+            p.point_at("train")
+            text = until(lambda: p.get(state + "translation"), bool, 12)
+            p.key("MBTN_RIGHT")
+            p.menu("menu")
+            until(lambda: p.get(state + "geometry/tooltip_rect"), lambda rect: not rect)
+            p.command("mouse", 40, 50)
+            self.assertEqual(p.get(state + "translation"), text)
+            p.key("ESC")
+            p.menu(None)
+            until(lambda: p.get(state + "geometry/tooltip_rect"), bool)
+            self.assertEqual(p.get(state + "word"), "train")
+            self.assertEqual(p.get(state + "request_count"), 1)
+            p.key("F1")
+            p.menu("menu")
+            p.seek(6.3)
+            p.expect(state + "translation", "")
+            p.key("ESC")
+            p.menu(None)
+            self.assertFalse(p.get(state + "geometry/tooltip_rect"))
+            self.assertTrue(p.get("pause"))
+
+    def test_keyboard_word_navigation_cancel_and_hidden_subtitles(self):
+        # Debounce long enough to test the selection without sending anything.
+        with player(self.work, self.media, "--script-opts-append=native-subtitle-hover-debounce=10") as p:
+            state = "user-data/native-hover/"
+            p.seek(3)
+            p.key("Ctrl+i")
+            p.expect(state + "enabled", True)
+            for key, word in [("Ctrl+F5", "The"), ("Ctrl+F5", "train"),
+                              ("Ctrl+Shift+F5", "The"), ("Ctrl+Shift+F5", "morning")]:
+                p.key(key)
+                p.expect(state + "word", word)
+                self.assertTrue(p.get(state + "highlight_rect"))
+            p.command("set_property", "sub-scale", 1.4)
+            until(lambda: p.get(state + "geometry/font_size"), lambda size: size > 31)
+            self.assertEqual(p.get(state + "word"), "morning")
+            p.key("F1")
+            p.menu("menu")
+            for letter in "предыдущее":
+                p.key(letter)
+            p.key("ENTER")
+            p.menu(None)
+            p.expect(state + "word", "the")
+            p.key("ESC")
+            p.expect(state + "status", "ready")
+            self.assertFalse(p.get(state + "highlight_rect"))
+            p.key("v")
+            p.expect("sub-visibility", False)
+            p.key("Ctrl+F5")
+            time.sleep(0.2)
+            self.assertEqual(p.get(state + "word"), "")
+            self.assertEqual(p.get(state + "request_count"), 0)
+            self.assertTrue(p.get("pause"))
+
+    def test_long_translation_stays_between_title_and_subtitles_when_controls_appear(self):
+        if not args.online:
+            self.skipTest("Use --online to translate a synthetic cue")
+        sub = self.work / "Длинная реплика.srt"
+        sub.write_text("1\n00:00:01,000 --> 00:00:10,000\n"
+                       "The last train leaves the station at midnight.\n"
+                       "Do you remember where we bought the tickets?\n", encoding="utf-8")
+        for size in ("480x270", "360x203"):
+            with self.subTest(size=size), player(self.work, self.media, f"--geometry={size}+8000+8000",
+                                                "--sub-scale=1.4") as p:
+                state = "user-data/native-hover/"
+                p.command("sub-add", str(sub), "select")
+                p.seek(3)
+                p.key("Ctrl+i")
+                until(lambda: p.get(state + "geometry/words"), bool)
+                p.key("F5")
+                until(lambda: p.get(state + "translation"), bool, 12)
+                p.key("TAB")
+                top = until(lambda: p.get("user-data/osc/margins/t"), lambda m: m and m > 0)
+                height = p.get("osd-dimensions")["h"]
+                rect = until(lambda: p.get(state + "geometry/tooltip_rect"),
+                             lambda r: r and r["y0"] >= height * top and
+                             r["y1"] < p.get(state + "geometry/caption_rect/y0"))
+                self.assertGreater(rect["y1"] - rect["y0"], 38)
+                self.assertGreater(rect["x0"], 0)
+                self.assertLess(rect["x1"], p.get("osd-dimensions")["w"])
+                self.assertEqual(p.get(state + "request_count"), 1)
+
+    def test_same_cached_word_uses_local_english_context(self):
+        if not args.online:
+            self.skipTest("Use --online to translate a synthetic word")
+        sub = self.work / "Глагол и существительное.srt"
+        sub.write_text("1\n00:00:01,000 --> 00:00:10,000\nWe train. The train arrives.\n", encoding="utf-8")
+        with player(self.work, self.media) as p:
+            state = "user-data/native-hover/"
+            p.command("sub-add", str(sub), "select")
+            p.seek(3)
+            p.key("Ctrl+i")
+            words = until(lambda: p.get(state + "geometry/words"), bool)
+            choices = [w for w in words if w["lookup"] == "train"]
+            self.assertEqual(len(choices), 2)
+            for choice, meaning in zip(choices, ("тренир", "поезд")):
+                box = choice["rect"]
+                p.command("mouse", round((box["x0"] + box["x1"]) / 2), round((box["y0"] + box["y1"]) / 2))
+                p.expect(state + "first", choice["first"])
+                text = until(lambda: p.get(state + "translation"), bool, 12)
+                self.assertIn(meaning, text.lower().split(" · ")[0])
+            self.assertEqual(p.get(state + "request_count"), 1)
 
     def test_alignment_creates_a_new_selected_track_and_keeps_originals(self):
         output = self.config / "retimed-subtitles"

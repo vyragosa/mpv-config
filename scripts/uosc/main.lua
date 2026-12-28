@@ -440,9 +440,11 @@ require('lib/menus')
 
 function update_display_dimensions()
 	state.scale = (state.hidpi_scale or 1) * (state.fullormaxed and options.scale_fullscreen or options.scale)
-	state.radius = round(options.border_radius * state.scale)
 	local real_width, real_height = mp.get_osd_size()
 	if real_width <= 0 then return end
+	-- Reserve room for the original and translation in short windows.
+	if state.translating then state.scale = math.min(state.scale, math.max(0.8, real_height / 288)) end
+	state.radius = round(options.border_radius * state.scale)
 	display.bx, display.width, display.by, display.height = real_width, real_width, real_height, real_height
 	display.initialized = true
 
@@ -716,7 +718,10 @@ mp.observe_property('border', 'bool', create_state_setter('border'))
 mp.observe_property('sub-margin-y', 'number', create_state_setter('sub_margin', update_margins))
 mp.observe_property('sub-scale', 'number', create_state_setter('sub_scale', update_margins))
 mp.observe_property('sub-align-y', 'string', create_state_setter('sub_alignment', update_margins))
-mp.observe_property('user-data/native-hover/enabled', 'bool', create_state_setter('translating', update_margins))
+mp.observe_property('user-data/native-hover/enabled', 'bool', create_state_setter('translating', function()
+	update_display_dimensions()
+	update_margins()
+end))
 mp.observe_property('title-bar', 'bool', create_state_setter('title_bar'))
 mp.observe_property('loop-file', 'native', create_state_setter('loop_file'))
 mp.observe_property('ab-loop-a', 'number', create_state_setter('ab_loop_a'))
@@ -833,9 +838,13 @@ bind_command('decide-pause-indicator', function() Elements:maybe('pause_indicato
 bind_command('menu', function() toggle_menu_with_items() end)
 bind_command('menu-blurred', function() toggle_menu_with_items({mouse_nav = true}) end)
 bind_command('bookmark', function() require('lib/bookmarks').add() end)
+mp.register_script_message('bookmark-at', function(...) require('lib/bookmarks').add(...) end)
 bind_command('bookmarks', function() require('lib/bookmarks').open() end)
 bind_command('quick-help', function()
 	if Menu:is_open('quick-help') then return Menu:close() end
+	local hover = mp.get_property_native('user-data/native-hover', {})
+	local selected = hover.status == 'translated'
+	local line = hover.mode == 'line' and hover.status ~= 'unavailable'
 	open_command_menu({type = 'quick-help', title = 'Клавиши и мышь', items = {
 		{title = 'Пауза', hint = 'Пробел или щелчок', value = 'cycle pause'},
 		{title = 'Ускорить до 2×', hint = 'Удерживать пробел или ЛКМ', selectable = false},
@@ -846,11 +855,15 @@ bind_command('quick-help', function()
 		{title = 'Отменить перемотку', hint = 'Ctrl+Z', value = 'script-binding UndoRedo/undo'},
 		{title = 'Вернуть перемотку', hint = 'Ctrl+Y', value = 'script-binding UndoRedo/redo'},
 		{title = 'Плейлист или папка', hint = 'Ctrl+P', value = 'script-binding uosc/items'},
-		{title = 'Добавить закладку', hint = 'F6', value = 'script-binding uosc/bookmark'},
+		{title = selected and 'Закладка с переводом' or 'Добавить закладку', hint = 'F6', value = 'script-binding uosc/bookmark'},
 		{title = 'Мои закладки', hint = 'F7', value = 'script-binding uosc/bookmarks'},
 		{title = 'Повторить реплику', hint = 'Ctrl+R', value = 'script-binding sub_pause/replay'},
-		{title = 'Перевод по наведению', hint = 'Ctrl+I', value = 'script-message native-hover-toggle'},
-		{title = 'Перевести реплику', hint = 'F5', value = 'script-message native-hover-line'},
+		{title = hover.enabled and 'Выключить перевод по наведению' or 'Перевод по наведению', hint = 'Ctrl+I', value = 'script-message native-hover-toggle'},
+		{title = line and 'Скрыть перевод реплики' or 'Перевести реплику', hint = 'F5', value = 'script-message native-hover-line'},
+		{title = 'Следующее слово', hint = 'Ctrl+F5', value = 'script-message native-hover-word next'},
+		{title = 'Предыдущее слово', hint = 'Ctrl+Shift+F5', value = 'script-message native-hover-word previous'},
+		{title = 'Anki · Добавить перевод', hint = 'F9', value = 'script-binding mpvacious/add'},
+		{title = 'Открыть колоду Anki', hint = 'Ctrl+F9', value = 'script-binding mpvacious/open'},
 		{title = 'Синхронизация субтитров', hint = 'Ctrl+F6', value = 'script-binding autosubsync/autosubsync-menu'},
 		{title = 'Все команды mpv', value = 'script-binding uosc/keybinds'},
 	}})

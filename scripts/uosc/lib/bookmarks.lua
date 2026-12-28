@@ -74,14 +74,6 @@ local function save(data)
 	mp.osd_message('Не удалось сохранить закладки')
 end
 
-local function visible_translation(start)
-	local result = mp.get_property_native('user-data/native-hover')
-	if not result or result.status ~= 'translated' or result.translation == ''
-		or result.cue_start ~= start or result.cue_track ~= mp.get_property('sid') then return end
-	if result.mode == 'line' then return result.translation end
-	return result.source .. ' — ' .. result.translation
-end
-
 function bookmarks.label(entry)
 	local title = entry.text ~= '' and entry.text or 'Момент'
 	if entry.notes and #entry.notes > 0 then
@@ -101,16 +93,44 @@ function bookmarks.preview(text, size, gap, max_height)
 	return ass_escape(wrapped), opts
 end
 
-function bookmarks.add()
+function bookmarks.add(path, position, cue, delay, visible, caption, track, translation, seeking)
+	-- F6 freezes these values in the input command. Commands invoked from
+	-- the menu take their snapshot here, before opening the database.
+	if not path then
+		path, seeking = mp.get_property('path'), mp.get_property('seeking')
+		position, cue = mp.get_property('time-pos'), mp.get_property('sub-start')
+		delay, visible = mp.get_property('sub-delay'), mp.get_property('sub-visibility')
+		caption, track = mp.get_property('sub-text', ''), mp.get_property('sid')
+		translation = mp.get_property_native('user-data/native-hover/note')
+	elseif path ~= mp.get_property('path') then
+		return
+	end
+	local time, start = tonumber(position), tonumber(cue)
+	if not time then return end
+	-- During a seek mpv reports the destination before its subtitles. Only
+	-- use a decoded cue if it covers the original keypress on the same track.
+	if seeking == 'yes' and visible == 'yes' and track and track ~= 'no' and track ~= '' then
+		local function resolved(_, busy)
+			if busy then return end
+			mp.unobserve_property(resolved)
+			local first = mp.get_property_number('sub-start')
+			local last = mp.get_property_number('sub-end')
+			local pts = time - (tonumber(delay) or 0)
+			local covers = first and last and first <= pts and pts < last and track == mp.get_property('sid')
+			bookmarks.add(path, time, covers and first, delay, visible,
+				covers and mp.get_property('sub-text', '') or '', track, translation)
+		end
+		mp.observe_property('seeking', 'bool', resolved)
+		return
+	end
 	local data, entries = read()
-	local time = mp.get_property_number('time-pos')
-	if not data or not time then return end
-	local text = mp.get_property_bool('sub-visibility') and mp.get_property('sub-text', '') or ''
-	local start = mp.get_property_number('sub-start')
+	if not data then return end
+	local text = visible == 'yes' and caption or ''
 	local note
 	if start and text ~= '' then
-		time = math.max(0, start + mp.get_property_number('sub-delay', 0))
-		note = visible_translation(start)
+		time = math.max(0, start + (tonumber(delay) or 0))
+		local result = translation and translation ~= '' and utils.parse_json(translation)
+		if type(result) == 'table' and result.start == start and result.track == track then note = result.text end
 	end
 	local target
 	for _, entry in ipairs(entries) do

@@ -498,11 +498,14 @@ function update_margins()
 	local timeline, top_bar, controls, volume = Elements.timeline, Elements.top_bar, Elements.controls, Elements.volume
 	-- Reserve space above the panel. Keep captions stationary during word lookup.
 	local offset = 0
-	if state.has_sub and controls and controls.enabled and state.sub_margin
+	if state.has_sub and controls and controls.enabled and state.sub_margin and state.sub_alignment == 'bottom'
 		and (state.translating or controls:get_visibility() > 0.15
 			or (timeline and timeline:get_visibility() > 0.15)) then
-		local panel_height = display.height - controls.ay + 10 * state.scale
-		offset = clamp(0, math.ceil(panel_height * 720 / display.height) - state.sub_margin, 120)
+		-- The speed control extends above the buttons. mpv applies sub-scale
+		-- to the margin too, so reserve the same screen space at each scale.
+		local panel_height = math.min(display.height - controls.ay + 14 * state.scale, display.height * 0.45)
+		local unit = display.height / 720 * math.max(0.1, state.sub_scale or 1)
+		offset = math.max(0, math.ceil(panel_height / unit) - state.sub_margin)
 	end
 	if offset ~= state.sub_offset then
 		state.sub_offset = offset
@@ -711,6 +714,8 @@ mp.observe_property('chapter-list', 'native', function(_, chapters)
 end)
 mp.observe_property('border', 'bool', create_state_setter('border'))
 mp.observe_property('sub-margin-y', 'number', create_state_setter('sub_margin', update_margins))
+mp.observe_property('sub-scale', 'number', create_state_setter('sub_scale', update_margins))
+mp.observe_property('sub-align-y', 'string', create_state_setter('sub_alignment', update_margins))
 mp.observe_property('user-data/native-hover/enabled', 'bool', create_state_setter('translating', update_margins))
 mp.observe_property('title-bar', 'bool', create_state_setter('title_bar'))
 mp.observe_property('loop-file', 'native', create_state_setter('loop_file'))
@@ -845,6 +850,7 @@ bind_command('quick-help', function()
 		{title = 'Мои закладки', hint = 'F7', value = 'script-binding uosc/bookmarks'},
 		{title = 'Повторить реплику', hint = 'Ctrl+R', value = 'script-binding sub_pause/replay'},
 		{title = 'Перевод по наведению', hint = 'Ctrl+I', value = 'script-message native-hover-toggle'},
+		{title = 'Перевести реплику', hint = 'F5', value = 'script-message native-hover-line'},
 		{title = 'Синхронизация субтитров', hint = 'Ctrl+F6', value = 'script-binding autosubsync/autosubsync-menu'},
 		{title = 'Все команды mpv', value = 'script-binding uosc/keybinds'},
 	}})

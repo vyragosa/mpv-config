@@ -10,13 +10,15 @@ local options = {
     tooltip_font_size = 26,
     tooltip_max_width = 560,
     highlight_enabled = true,
-    highlight_color = '#40FFD54F', -- AARRGGBB; a light translucent yellow tint
+    highlight_color = '#5082D8CC', -- AARRGGBB
+    show_shortcuts = true,
 }
 require 'mp.options'.read_options(options, 'native-subtitle-hover')
 
 local enabled = false
 local lines, geometry, measurements = {}, {}, {}
 local caption, translation = '', ''
+local cue_start, cue_track
 local hovered, pending, request
 local cache, cache_entries, request_count = {}, 0, 0
 local status = 'disabled'
@@ -58,8 +60,11 @@ end
 local function publish()
     mp.set_property_native('user-data/native-hover', {
         enabled = enabled, status = status, request_count = request_count,
+        mode = hovered and (hovered.line and 'line' or 'word') or '',
+        source = hovered and hovered.lookup or '',
+        cue_start = hovered and cue_start, cue_track = hovered and cue_track,
         geometry = geometry, word = hovered and hovered.text or '',
-        translation = translation, highlight_rect = highlight_rect or {},
+        translation = status == 'translated' and translation or '', highlight_rect = highlight_rect or {},
     })
 end
 
@@ -74,12 +79,21 @@ local function clear_highlight()
     highlight_rect = nil
 end
 
+local function rounded_box(x0, y0, x1, y1, radius, color, alpha)
+    local draw = require('mp.assdraw').ass_new()
+    draw:append(string.format('{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H%s&\\1a&H%02X&}', color, alpha))
+    draw:draw_start()
+    draw:round_rect_cw(x0, y0, x1, y1, math.min(radius, (x1-x0)/2, (y1-y0)/2))
+    draw:draw_stop()
+    return draw.text
+end
+
 local function draw_highlight()
     clear_highlight()
-    if not options.highlight_enabled or not hovered then return end
+    if not options.highlight_enabled or not hovered or hovered.line then return end
     local value = options.highlight_color:gsub('^#', '')
     if #value == 6 then value = '40' .. value end
-    if #value ~= 8 or not value:match('^%x+$') then value = '40FFD54F' end
+    if #value ~= 8 or not value:match('^%x+$') then value = '5082D8CC' end
     local alpha = 255 - tonumber(value:sub(1,2),16)
     -- Custom overlays are above native subtitles, so keep the fill translucent.
     alpha = math.max(176, alpha)
@@ -89,9 +103,7 @@ local function draw_highlight()
     local x1, y1 = math.min(geometry.width,rect.x1), math.min(geometry.height,rect.y1)
     if x1 <= x0 or y1 <= y0 then return end
     highlight.res_x, highlight.res_y = geometry.width, geometry.height
-    highlight.data = string.format('{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H%s&\\1a&H%02X&\\p1}' ..
-        'm %.2f %.2f l %.2f %.2f %.2f %.2f %.2f %.2f{\\p0}',
-        color,alpha,x0,y0,x1,y0,x1,y1,x0,y1)
+    highlight.data = rounded_box(x0, y0, x1, y1, geometry.font_size * 0.16, color, alpha)
     highlight:update()
     highlight_rect = {x0=x0,y0=y0,x1=x1,y1=y1}
 end
@@ -135,22 +147,15 @@ local function advance(text, tags)
     return #text * geometry.font_size * 0.5
 end
 
-local edge_punctuation = {'«', '»', '“', '”', '‘', '’', '…', '—', '–'}
-local function lookup_word(word)
-    word = word:gsub('^%p+', ''):gsub('%p+$', '')
-    local changed = true
-    while changed do
-        changed = false
-        for _, punctuation in ipairs(edge_punctuation) do
-            if word:sub(1, #punctuation) == punctuation then
-                word = word:sub(#punctuation + 1); changed = true
-            end
-            if word:sub(-#punctuation) == punctuation then
-                word = word:sub(1, -#punctuation - 1); changed = true
-            end
-        end
+local separators = {'—', '–', '…', '«', '»', '“', '”', '‘', '。', '，', '、', '？', '！', ' ', ' '}
+local function word_spans(text)
+    -- Preserve byte offsets into the original line for libass. Apostrophes
+    -- and hyphens inside a word belong to the word.
+    local scan = text:gsub('[,!?;:"/|(){}%[%]]', ' ')
+    for _, mark in ipairs(separators) do
+        scan = scan:gsub(mark, string.rep(' ', #mark))
     end
-    return word:gsub('^%p+', ''):gsub('%p+$', '')
+    return scan:gmatch('()(%S+)')
 end
 
 local function rebuild_geometry()
@@ -218,30 +223,29 @@ local function rebuild_geometry()
         elseif justify == 'right' then
             x = (area_left+area_right+max_width)/2-line_width
         end
-        local anchor_y = block_bottom-(#raw_lines-index)*line_height
-        local line_tags = style_tags(font_size, 1, x, anchor_y)
-        local line_rect = bounds(escape(text), line_tags)
-        if line_rect then
-            local row = {rect=line_rect, words={}}
-            local search = 1
-            for start_byte, word, end_byte in text:gmatch('()(%S+)()') do
-                local from = advance(text:sub(1,start_byte-1), tags)
-                local to = advance(text:sub(1,end_byte-1), tags)
-                local word_rect = {x0=x+from-3, x1=x+to+3, y0=line_rect.y0-4, y1=line_rect.y1+4}
-                row.words[#row.words+1] = {
-                    text=word, lookup=lookup_word(word), rect=word_rect, line_rect=line_rect,
-                    id=tostring(index) .. ':' .. tostring(search),
-                }
-                search = search+1
+        -- libass ink bounds include padding. Adjacent lines share a boundary,
+        -- so hit testing and highlighting must use the line advance instead.
+        local y0, y1 = block_bottom-(#raw_lines-index+1)*line_height, block_bottom-(#raw_lines-index)*line_height
+        local row = {rect={x0=x-3, x1=x+line_width+3, y0=y0, y1=y1}, words={}}
+        for start_byte, token in word_spans(text) do
+            local word = token:gsub('^%p+', ''):gsub('%p+$', ''):gsub('^’', ''):gsub('’$', '')
+            if word ~= '' then
+                local first, last = text:find(word, start_byte, true)
+                local from = advance(text:sub(1, first-1), tags)
+                local to = advance(text:sub(1, last), tags)
+                local rect = {x0=x+from-3, x1=x+to+3, y0=y0, y1=y1}
+                row.words[#row.words+1] = {text=word, lookup=word, rect=rect}
             end
-            row.rect = {x0=line_rect.x0-5, x1=line_rect.x1+5, y0=line_rect.y0-5, y1=line_rect.y1+5}
-            lines[#lines+1] = row
         end
+        lines[#lines+1] = row
     end
     geometry.line_height = line_height
     geometry.line_rects = {}
     geometry.words = {}
+    geometry.caption_rect = {x0=width, x1=0, y0=lines[1].rect.y0, y1=lines[#lines].rect.y1}
     for _, row in ipairs(lines) do
+        geometry.caption_rect.x0 = math.min(geometry.caption_rect.x0, row.rect.x0)
+        geometry.caption_rect.x1 = math.max(geometry.caption_rect.x1, row.rect.x1)
         geometry.line_rects[#geometry.line_rects+1] = row.rect
         for _, word in ipairs(row.words) do
             geometry.words[#geometry.words+1] = {text=word.text, lookup=word.lookup, rect=word.rect}
@@ -252,55 +256,100 @@ end
 local function draw_tooltip(text)
     if not hovered or text == '' then clear_tooltip(); return end
     local width, height = geometry.width, geometry.height
-    local size = math.max(16, options.tooltip_font_size*height/720)
-    local tag = string.format('{\\an7\\pos(0,0)\\fn%s\\fs%.2f\\b0\\i0\\fsp0\\bord0\\shad0\\q2}', font_name(), size)
-    local limit = math.min(options.tooltip_max_width*height/720, width-32)
-    local rows, line = {}, ''
-    for word in text:gsub('[\r\n]+', ' '):gmatch('%S+') do
-        local candidate = line == '' and word or line .. ' ' .. word
-        local rect = bounds(escape(candidate), tag)
-        if line ~= '' and rect and rect.x1-rect.x0 > limit then rows[#rows+1]=line; line=word
-        else line=candidate end
+    local size = math.max(17, options.tooltip_font_size * height / 720)
+    local pad, gap = size * 0.68, size * 0.5
+    local limit = math.min(math.max(240, options.tooltip_max_width * height / 720), width - 2*(pad+gap))
+    if limit < 1 then return end
+    local font = mp.get_property('osd-font', 'Segoe UI'):gsub('[{}\\\r\n]', '')
+    local rows, content_width, content_height = {}, 0, 0
+    local function add(text_value, scale, color, bold, hint)
+        local fs = size * scale
+        local style = string.format('\\fn%s\\fs%.2f\\b%d\\i0\\fsp0\\bord0\\shad0\\q2', font, fs, bold and 1 or 0)
+        local tag = '{\\an7\\pos(0,0)' .. style .. '}'
+        local function push(line, line_width)
+            if hint and line_width > limit then return end
+            local value = escape(line)
+            if hint then value = value:gsub('(F[56])', '{\\1c&HCCD882&}%1{\\1c&H' .. color .. '&}') end
+            local h = fs * 1.12
+            content_height = content_height + (hint and size * 0.23 or 0)
+            rows[#rows+1] = {style=style, color=color, value=value, y=content_height + h/2, width=line_width}
+            content_width = math.max(content_width, math.min(line_width, limit))
+            content_height = content_height + h
+        end
+        local full = advance(text_value, tag)
+        if hint or full <= limit then return push(text_value, full) end
+        -- Balance a long translation across lines instead of stranding its last word.
+        local target = math.min(limit, 1.25 * full / math.ceil(full / limit))
+        local line, line_width = '', 0
+        for word in text_value:gmatch('%S+') do
+            local candidate = line == '' and word or line .. ' ' .. word
+            local w = advance(candidate, tag)
+            if line ~= '' and w > target then
+                push(line, line_width)
+                line, line_width = word, advance(word, tag)
+            else
+                line, line_width = candidate, w
+            end
+        end
+        if line ~= '' then push(line, line_width) end
     end
-    if line ~= '' then rows[#rows+1]=line end
-    local content = escape(table.concat(rows, '\n')):gsub('\n', '\\N')
-    local rect = bounds(content, tag)
-    if not rect then return end
-    local box_width, box_height = rect.x1-rect.x0+20, rect.y1-rect.y0+14
-    local x = (hovered.rect.x0+hovered.rect.x1-box_width)/2
-    x = math.max(8, math.min(x, width-box_width-8))
-    local y = hovered.line_rect.y0-box_height-12
-    if y < 8 then y = hovered.line_rect.y1+12 end
-    y = math.max(8, math.min(y, height-box_height-8))
+
+    local primary, alternatives = text:match('^(.-) · (.+)$')
+    local success = status == 'translated'
+    if hovered.line or not success then primary, alternatives = nil, nil end
+    add(primary or text, 1, 'F8F6F4', success and not hovered.line)
+    if alternatives then add(alternatives, 0.88, 'DFD7CE') end
+    if success and options.show_shortcuts then
+        add(hovered.line and 'F5  Скрыть      F6  Сохранить' or 'F5  Вся реплика      F6  Сохранить',
+            0.78, 'D7CFC5', false, true)
+    end
+
+    local block = geometry.caption_rect
+    local above, below = block.y0 - 2*gap, height - block.y1 - 2*gap
+    local room = math.max(above, below)
+    if room < size then return end
+    local scale = math.min(1, room / (content_height + 2*gap))
+    local box_width, box_height = (content_width + 2*pad)*scale, (content_height + 2*gap)*scale
+    local x = (hovered.rect.x0 + hovered.rect.x1 - box_width)/2
+    x = math.max(gap, math.min(x, width - box_width - gap))
+    local y = above >= box_height and block.y0-gap-box_height or block.y1+gap
+    local events = {rounded_box(x, y, x+box_width, y+box_height, size*0.44, '211B17', 10)}
+    for _, row in ipairs(rows) do
+        events[#events+1] = string.format(
+            '{\\an5\\pos(%.2f,%.2f)%s\\fscx%.2f\\fscy%.2f\\1c&H%s&}%s',
+            x+box_width/2, y+(gap+row.y)*scale, row.style,
+            100*scale*math.min(1, limit/math.max(1, row.width)), 100*scale, row.color, row.value)
+    end
     tooltip.res_x, tooltip.res_y = width, height
-    tooltip.data = string.format('{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H161616&\\1a&H18&\\p1}' ..
-        'm %.2f %.2f l %.2f %.2f %.2f %.2f %.2f %.2f{\\p0}\n',
-        x,y,x+box_width,y,x+box_width,y+box_height,x,y+box_height) ..
-        string.format('{\\an7\\pos(%.2f,%.2f)\\fn%s\\fs%.2f\\b0\\i0\\fsp0' ..
-            '\\bord0\\shad0\\1c&HFFFFFF&\\1a&H00&\\q2}', x+10-rect.x0,y+7-rect.y0,font_name(),size) .. content
+    tooltip.data = table.concat(events, '\n')
     tooltip:update()
     translation = text
-    geometry.tooltip_rect = {x0=x,y0=y,x1=x+box_width,y1=y+box_height}
+    geometry.tooltip_rect = {x0=x, y0=y, x1=x+box_width, y1=y+box_height}
 end
 
 local function uri_encode(text)
     return (text:gsub('[^A-Za-z0-9%-%._~]', function(byte) return string.format('%%%02X', byte:byte()) end))
 end
 
--- Only the word the pointer settles on is sent to the translation service.
-local function translate(word)
+local function cache_key(target)
+    return (target.line and 'line:' or 'word:') .. target.lookup
+end
+
+local function translate(target)
     pending = nil
     status = 'translating'
     request_count = request_count + 1
     local url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' ..
-        uri_encode(options.source_lang) .. '&tl=' .. uri_encode(options.target_lang) .. '&dt=t&dt=bd&q=' .. uri_encode(word.lookup)
+        uri_encode(options.source_lang) .. '&tl=' .. uri_encode(options.target_lang) ..
+        '&dt=t' .. (target.line and '' or '&dt=bd') .. '&q=' .. uri_encode(target.lookup)
     local handle
     handle = mp.command_native_async({
         name='subprocess', playback_only=true, capture_stdout=true, capture_stderr=true,
         args={options.curl_bin, '--disable', '--silent', '--fail', '--connect-timeout', '4', '--max-time', '8', url},
     }, function(success, result)
-        if handle ~= request or hovered ~= word then return end
+        if handle ~= request or hovered ~= target then return end
         request = nil
+        if pending then pending:kill(); pending = nil end
         local pieces = {}
         if success and result and result.status == 0 then
             local data = utils.parse_json(result.stdout or '')
@@ -311,7 +360,7 @@ local function translate(word)
                 -- Include common alternatives for ambiguous words, without sending the sentence.
                 local primary = table.concat(pieces)
                 local seen = {[primary] = true}
-                if primary ~= '' and type(data[2]) == 'table' then
+                if not target.line and primary ~= '' and type(data[2]) == 'table' then
                     for _, group in ipairs(data[2]) do
                         local alternative = type(group) == 'table' and type(group[2]) == 'table' and group[2][1]
                         if type(alternative) == 'string' and not seen[alternative] then
@@ -326,17 +375,23 @@ local function translate(word)
         local text = table.concat(pieces)
         if text ~= '' then
             if cache_entries >= 512 then cache, cache_entries = {}, 0 end
-            cache[word.lookup] = text
+            cache[cache_key(target)] = text
             cache_entries = cache_entries + 1
             status = 'translated'
             draw_tooltip(text)
         else
             status = 'unavailable'
-            draw_tooltip('Перевод недоступен')
+            draw_tooltip(target.line and 'Перевод недоступен. F5 для повтора' or 'Перевод недоступен. Наведите ещё раз')
         end
         publish()
     end)
     request = handle
+    pending = mp.add_timeout(0.35, function()
+        pending = nil
+        if request ~= handle or hovered ~= target then return end
+        draw_tooltip('Перевожу…')
+        publish()
+    end)
     publish()
 end
 
@@ -351,34 +406,55 @@ local function word_at(mouse)
     end
 end
 
-local function mouse_changed(_, mouse)
-    if not enabled then return end
-    local word = word_at(mouse)
-    if word and mp.get_property_native('user-data/uosc/menu/type') then word = nil end
-    if hovered == word then return end
+local function select_target(target)
     leave_caption()
-    if not word then return end
-    hovered = word
+    if not target then return end
+    hovered = target
     draw_highlight()
-    if cache[word.lookup] then
+    local saved = cache[cache_key(target)]
+    if saved then
         status = 'translated'
-        draw_tooltip(cache[word.lookup])
+        draw_tooltip(saved)
+    elseif target.line then
+        return translate(target)
     else
         status = 'waiting'
-        pending = mp.add_timeout(options.debounce, function() translate(word) end)
+        pending = mp.add_timeout(options.debounce, function() translate(target) end)
     end
     publish()
+end
+
+local function mouse_changed(_, mouse)
+    if not enabled or (hovered and hovered.line) then return end
+    local word = word_at(mouse)
+    if word and mp.get_property_native('user-data/uosc/menu/type') then word = nil end
+    if hovered == word or (hovered and word and hovered.rect == word.rect) then return end
+    select_target(word)
 end
 
 local refresh_pending = false
 local function refresh()
     refresh_pending = false
     if not enabled then return end
-    leave_caption()
-    caption = mp.get_property_bool('sub-visibility') and mp.get_property('sub-text', '') or ''
+    local text = mp.get_property_bool('sub-visibility') and mp.get_property('sub-text', '') or ''
+    local start, track = mp.get_property_number('sub-start'), mp.get_property('sid')
+    local same_cue = text == caption and start == cue_start and track == cue_track
+    caption, cue_start, cue_track = text, start, track
     rebuild_geometry()
-    mouse_changed(nil, mp.get_property_native('mouse-pos'))
-    publish()
+    -- A layout change may move a tooltip, but a new cue under a parked
+    -- pointer must never initiate a lookup.
+    if same_cue and hovered and not mp.get_property_native('user-data/uosc/menu/type') then
+        local word = word_at(mp.get_property_native('mouse-pos'))
+        local rect = hovered.line and geometry.caption_rect or (word and word.lookup == hovered.lookup and word.rect)
+        if rect then
+            hovered.rect = rect
+            draw_highlight()
+            if translation ~= '' then draw_tooltip(translation) end
+            publish()
+            return
+        end
+    end
+    leave_caption()
 end
 
 local function schedule_refresh()
@@ -393,7 +469,7 @@ local function set_enabled(value)
     if enabled then
         mp.observe_property('mouse-pos', 'native', mouse_changed)
         for _, property in ipairs({
-            'sub-text','osd-dimensions','sid','sub-font','sub-font-size','sub-scale','sub-pos',
+            'sub-text','sub-start','osd-dimensions','sid','sub-font','sub-font-size','sub-scale','sub-pos',
             'sub-margin-x','sub-margin-y','sub-margin-y-offset','sub-align-x','sub-align-y','sub-justify',
             'sub-scale-by-window','sub-scale-with-window','sub-use-margins','sub-bold',
             'sub-italic','sub-spacing','sub-visibility','user-data/uosc/menu/type',
@@ -410,6 +486,16 @@ end
 mp.register_script_message('native-hover-toggle', function()
     set_enabled(not enabled)
     mp.osd_message(enabled and 'Перевод по наведению включён' or 'Перевод по наведению выключен', 1)
+end)
+mp.register_script_message('native-hover-line', function()
+    if not enabled then return mp.osd_message('Сначала включите перевод   ·   Ctrl+I', 2) end
+    if hovered and hovered.line and status ~= 'unavailable' then return leave_caption() end
+    refresh()
+    local text = caption:gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', '')
+    if text == '' or not geometry.caption_rect then
+        return mp.osd_message('Нет видимой текстовой реплики', 2)
+    end
+    select_target({line=true, lookup=text, rect=geometry.caption_rect})
 end)
 mp.register_event('end-file', function()
     if enabled then

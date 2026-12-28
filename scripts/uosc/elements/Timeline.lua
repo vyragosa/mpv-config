@@ -502,8 +502,25 @@ function Timeline:render()
 		opts.width_overwrite = timestamp_width(hovered_time_human, opts)
 		tooltip_anchor = ass:tooltip(tooltip_anchor, hovered_time_human, opts)
 
-		-- Thumbnail
+		local thumb_bottom = tooltip_anchor.ay
+		if state.has_sub and state.sub_margin and state.sub_alignment == 'bottom' then
+			local reserve = (state.sub_margin + (state.sub_offset or 0) + 96)
+				* (state.sub_scale or 1) * display.height / 720
+			thumb_bottom = math.min(thumb_bottom, display.height - reserve)
+		end
+		local title, title_opts, title_height = nil, nil, 0
+		if hovered_bookmark then
+			thumb_bottom = math.max(thumb_bottom, display.height * 0.35)
+			local marks = require('lib/bookmarks')
+			title, title_opts = marks.preview(marks.label(hovered_bookmark), self.font_size, tooltip_gap,
+				thumb_bottom - 2 * tooltip_gap)
+			title_height = (title_opts.lines + 0.5) * title_opts.size + 4 * tooltip_gap
+			tooltip_anchor.ay = thumb_bottom
+		end
+
+		-- Give the saved text priority when the preview and title cannot both fit.
 		if not thumbnail.disabled
+			and (not hovered_bookmark or thumb_bottom > thumbnail.height + title_height)
 			and (not self.pressed or self.pressed.distance < 5)
 			and thumbnail.width ~= 0
 			and thumbnail.height ~= 0
@@ -516,12 +533,6 @@ function Timeline:render()
 				cursor_x - thumb_width / 2,
 				display.width - thumb_width - thumb_x_margin
 			))
-			-- 2026-12-28: Leave room for two lines of subtitles below the preview.
-			local thumb_bottom = tooltip_anchor.ay
-			if state.has_sub and state.sub_margin then
-				local reserve = (state.sub_margin + (state.sub_offset or 0) + 96) * display.height / 720
-				thumb_bottom = math.min(thumb_bottom, display.height - reserve)
-			end
 			local thumb_y = round(math.max(thumb_y_margin, thumb_bottom - thumb_y_margin - thumb_height))
 			local ax, ay = (thumb_x - border), (thumb_y - border)
 			local bx, by = (thumb_x + thumb_width + border), (thumb_y + thumb_height + border)
@@ -541,11 +552,7 @@ function Timeline:render()
 
 		-- Chapter title
 		if hovered_bookmark then
-			local title = hovered_bookmark.text ~= '' and hovered_bookmark.text or 'Закладка'
-			local opts = {size = self.font_size, bold = true, offset = tooltip_gap, margin = tooltip_gap}
-			local wrapped, lines = wrap_text(title, opts, 32)
-			opts.lines = lines
-			ass:tooltip(tooltip_anchor, ass_escape(wrapped), opts)
+			ass:tooltip(tooltip_anchor, title, title_opts)
 		elseif config.opacity.chapters > 0 and #state.chapters > 0 then
 			local _, chapter = itable_find(state.chapters, function(c) return hovered_seconds >= c.time end,
 				#state.chapters, 1)

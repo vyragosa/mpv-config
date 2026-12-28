@@ -36,6 +36,15 @@ local MATCH_MAX_LENGTH = 1024
 
 local fzy = {}
 
+-- Lua's string.lower misses Russian letters. Keep UTF-8 byte offsets intact
+-- so menu highlights still point at the original title.
+local russian_lower = {}
+local upper = 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'
+local lower = 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя'
+for i = 1, #upper, 2 do
+	russian_lower[upper:sub(i, i+1)] = lower:sub(i, i+1)
+end
+
 -- Check if `needle` is a subsequence of the `haystack`.
 --
 -- Usually called before `score` or `positions`.
@@ -241,8 +250,11 @@ end
 --     line.
 function fzy.filter(needle, haystacks, case_sensitive)
 	local result = {}
+	local russian = not case_sensitive and needle:find('[\208\209]')
+	if russian then needle = needle:gsub('\208[\128-\191]', russian_lower) end
 
 	for i, line in ipairs(haystacks) do
+		if russian then line = line:gsub('\208[\128-\191]', russian_lower) end
 		if fzy.has_match(needle, line, case_sensitive) then
 			local p, s = fzy.positions(needle, line, case_sensitive)
 			table.insert(result, {i, p, s})

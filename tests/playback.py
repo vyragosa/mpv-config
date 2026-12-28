@@ -116,9 +116,16 @@ class Player:
         self.command("seek", seconds, "absolute+exact")
         self.at(seconds)
 
+    def point_at(self, word):
+        words = until(lambda: self.get("user-data/native-hover/geometry/words"),
+                      lambda items: items and any(item["lookup"] == word for item in items))
+        box = next(item["rect"] for item in words if item["lookup"] == word)
+        self.command("mouse", round((box["x0"] + box["x1"]) / 2),
+                     round((box["y0"] + box["y1"]) / 2))
+
 
 @contextmanager
-def player(work, media):
+def player(work, media, *options):
     address = r"\\.\pipe\mpv-playback-" + uuid.uuid4().hex
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -127,7 +134,7 @@ def player(work, media):
         args.mpv, f"--config-dir={work / 'mpv'}", f"--input-ipc-server={address}",
         f"--watch-later-dir={work}", "--no-save-position-on-quit", "--ao=null",
         "--pause", "--no-terminal", "--no-media-controls", "--focus-on=never",
-        "--show-in-taskbar=no", "--geometry=960x540+8000+8000", "--", media,
+        "--show-in-taskbar=no", "--geometry=960x540+8000+8000", *options, "--", media,
     ], startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW,
         env={**os.environ, "TEMP": str(work), "TMP": str(work)})
     try:
@@ -197,6 +204,16 @@ class Playback(unittest.TestCase):
             p.key("DOWN")
             p.key("ENTER")
             p.expect("sid", 2)
+
+    def test_russian_search_finds_the_translation_command_regardless_of_case(self):
+        with player(self.work, self.media) as p:
+            p.key("F8")
+            p.menu("quick-help")
+            for letter in "перевод":
+                p.key(letter)
+            p.key("ENTER")
+            p.expect("user-data/native-hover/enabled", True)
+            p.menu(None)
 
     def test_undo_and_redo_across_layouts(self):
         with player(self.work, self.media) as p:
@@ -313,24 +330,175 @@ class Playback(unittest.TestCase):
             until(decoders, lambda running: not running, 6)
         self.assertFalse(thumb.exists())
 
+    def test_hover_separates_dialogue_punctuation_and_preserves_contractions(self):
+        text = "I’m ready—don’t wait.\n«Last stop!»"
+        sub = self.work / "Диалог.srt"
+        sub.write_text(f"1\n00:00:01,000 --> 00:00:10,000\n{text}\n", encoding="utf-8")
+        with player(self.work, self.media) as p:
+            p.command("sub-add", str(sub), "select")
+            p.seek(3)
+            p.expect("sub-text", text)
+            p.key("Ctrl+i")
+            state = "user-data/native-hover/"
+            words = until(lambda: p.get(state + "geometry/words"), bool)
+            self.assertEqual([word["lookup"] for word in words],
+                             ["I’m", "ready", "don’t", "wait", "Last", "stop"])
+            self.assertEqual(p.get(state + "request_count"), 0)
+
+    def test_hover_clear_of_player_controls_in_a_small_window(self):
+        with player(self.work, self.media, "--geometry=480x270+8000+8000") as p:
+            p.seek(3)
+            p.key("Ctrl+i")
+            p.key("TAB")
+            height = p.get("osd-dimensions")["h"]
+            margin = until(lambda: p.get("user-data/osc/margins/b"), lambda b: b and b > 0)
+            panel_top = (1 - margin) * height
+            path = "user-data/native-hover/geometry/"
+            until(lambda: p.get(path + "words"), bool)
+            for scale in (1, 0.8, 1.35):
+                p.command("set_property", "sub-scale", scale)
+                until(lambda: p.get(path + "font_size"),
+                      lambda size: size and abs(size - p.get("sub-font-size")*height/720*scale) < 0.1)
+                until(lambda: p.get(path + "caption_rect/y1"), lambda y: y and y < panel_top - 6)
+
+    def test_hover_second_line_keeps_both_lines_readable(self):
+        text = "We can take the night train.\nDo you have your ticket?"
+        sub = self.work / "Две строки.srt"
+        sub.write_text(f"1\n00:00:01,000 --> 00:00:10,000\n{text}\n", encoding="utf-8")
+        with player(self.work, self.media) as p:
+            p.command("sub-add", str(sub), "select")
+            p.seek(3)
+            p.expect("sub-text", text)
+            p.key("Ctrl+i")
+            state = "user-data/native-hover/"
+            rows = until(lambda: p.get(state + "geometry/line_rects"), lambda r: r and len(r) == 2)
+            self.assertLessEqual(rows[0]["y1"], rows[1]["y0"])
+            if args.online:
+                p.point_at("ticket")
+                p.expect(state + "word", "ticket")
+                until(lambda: p.get(state + "translation"), bool, 12)
+                tip = p.get(state + "geometry/tooltip_rect")
+                self.assertLess(tip["y1"], rows[0]["y0"])
+                self.assertTrue(p.get("pause"))
+
+    def test_hover_does_not_follow_new_cues_under_a_parked_pointer(self):
+        with player(self.work, self.media) as p:
+            state = "user-data/native-hover/"
+            p.seek(3)
+            p.key("Ctrl+i")
+            p.point_at("train")
+            p.expect(state + "word", "train")
+            p.seek(4.7)
+            p.expect(state + "word", "")
+            p.seek(6.3)
+            until(lambda: p.get(state + "geometry/words"), bool)
+            time.sleep(0.3)
+            self.assertEqual(p.get(state + "word"), "")
+            self.assertEqual(p.get(state + "request_count"), 0)
+
+    def test_line_translation_respects_visibility_and_reports_an_offline_error(self):
+        missing = self.work / "missing-curl.exe"
+        with player(self.work, self.media,
+                    f"--script-opts-append=native-subtitle-hover-curl_bin={missing}") as p:
+            state = "user-data/native-hover/"
+            p.seek(3)
+            p.key("F5")
+            p.command("set_property", "sub-visibility", False)
+            p.key("Ctrl+i")
+            p.expect(state + "enabled", True)
+            p.key("F5")
+            time.sleep(0.2)
+            self.assertEqual(p.get(state + "request_count"), 0)
+            p.command("set_property", "sub-visibility", True)
+            until(lambda: p.get(state + "geometry/words"), bool)
+            p.key("F5")
+            p.expect(state + "status", "unavailable")
+            self.assertTrue(p.get(state + "geometry/tooltip_rect"))
+            self.assertEqual(p.get(state + "translation"), "")
+            p.key("Ctrl+i")
+            p.expect(state + "status", "disabled")
+            self.assertFalse(p.get(state + "geometry/tooltip_rect"))
+
+    def test_translate_one_visible_cue_on_request_and_reuse_its_translation(self):
+        if not args.online:
+            self.skipTest("Use --online to translate a synthetic subtitle")
+        with player(self.work, self.media) as p:
+            state = "user-data/native-hover/"
+            p.seek(3)
+            p.key("Ctrl+i")
+            until(lambda: p.get(state + "geometry/words"), bool)
+            for _ in range(2):
+                p.key("F5")
+                p.expect(state + "mode", "line")
+                text = until(lambda: p.get(state + "translation"), bool, 12)
+                self.assertIn("поезд", text.lower())
+                self.assertEqual(p.get(state + "source"), "The train arrives in the morning.")
+                self.assertEqual(p.get(state + "request_count"), 1)
+                p.key("F5")
+                p.expect(state + "translation", "")
+            p.key("F5")
+            p.expect(state + "translation", text)
+            p.seek(6.3)  # Same sentence at a different time is a new cue.
+            p.expect(state + "translation", "")
+            self.assertTrue(p.get("pause"))
+
+    def test_find_a_saved_translation_after_reopening_without_network_lookups(self):
+        if not args.online:
+            self.skipTest("Use --online to translate a synthetic word")
+        clip = self.work / "Словарь.mkv"
+        shutil.copyfile(self.media, clip)
+        state = "user-data/native-hover/"
+        with player(self.work, clip) as p:
+            p.seek(0.5)
+            p.key("F6")
+            p.seek(3)
+            p.key("F6")  # Enrich an existing bookmark at this time.
+            p.key("Ctrl+i")
+            p.point_at("train")
+            text = until(lambda: p.get(state + "translation"), bool, 12)
+            self.assertRegex(text, "[а-яА-Я]")
+            p.key("F6")
+            p.key("F6")
+            p.key("F7")
+            p.menu("bookmarks")
+        with player(self.work, clip) as p:
+            p.seek(22)
+            p.key("F7")
+            p.menu("bookmarks")
+            for letter in text.split()[0][:5].upper():
+                p.key(letter)
+            p.key("ENTER")
+            p.at(2.2)
+            self.assertEqual(p.get(state + "request_count"), 0)
+            p.key("F7")
+            p.menu("bookmarks")
+            p.key("DOWN")
+            p.key("DEL")
+            p.key("ENTER")
+            p.at(0.5)
+
     def test_word_hover_and_translation_cache(self):
         with player(self.work, self.media) as p:
             p.seek(3)
             p.expect("sub-text", "The train arrives in the morning.")
             p.key("Ctrl+ш")
             state = "user-data/native-hover/"
-            words = until(lambda: p.get(state + "geometry/words"), bool)
-            box = next(w["rect"] for w in words if w["text"] == "train")
+            until(lambda: p.get(state + "geometry/words"), bool)
             self.assertEqual(p.get(state + "request_count"), 0)
             if args.online:
                 for _ in range(2):
-                    p.command("mouse", int((box["x0"] + box["x1"]) / 2),
-                              int((box["y0"] + box["y1"]) / 2))
+                    p.point_at("train")
                     text = until(lambda: p.get(state + "translation"), bool, 12)
                     self.assertRegex(text, "[а-яА-Я]")
                     self.assertEqual(p.get(state + "request_count"), 1)
                     p.command("mouse", 100, 100)
                     p.expect(state + "word", "")
+                self.assertTrue(p.get("pause"))
+                p.command("set_property", "pause", False)
+                p.point_at("train")
+                p.expect(state + "translation", text)
+                until(lambda: p.get("time-pos"), lambda pos: pos > 3.25)
+                self.assertFalse(p.get("pause"))
             p.key("Ctrl+i")
             p.expect(state + "enabled", False)
 
@@ -380,6 +548,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("mpv", type=Path)
     cli.add_argument("--tools", type=Path, default=Path(os.environ["APPDATA"]) / "mpv/tools")
-    cli.add_argument("--online", action="store_true", help="Translate the sample word 'train' via Google")
+    cli.add_argument("--online", action="store_true", help="Translate synthetic words and a test cue via Google")
     args, remaining = cli.parse_known_args()
     unittest.main(argv=[__file__, *remaining], verbosity=2)

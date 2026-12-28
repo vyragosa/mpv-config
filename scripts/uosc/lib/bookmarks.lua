@@ -3,6 +3,15 @@ local bookmarks = {}
 local database = mp.command_native({'expand-path', '~~home/bookmarks.json'})
 local previous = database .. '.previous'
 
+local function valid_notes(notes)
+	if notes == nil then return true end
+	if type(notes) ~= 'table' then return false end
+	for _, note in ipairs(notes) do
+		if type(note) ~= 'string' then return false end
+	end
+	return true
+end
+
 local function read(current)
 	local path = current or normalize_path(mp.get_property('path'))
 	if not path or is_protocol(path) or (not current and not mp.get_property_bool('seekable')) then
@@ -30,7 +39,7 @@ local function read(current)
 	data[path] = data[path] or {}
 	for _, entry in ipairs(data[path]) do
 		if type(entry) ~= 'table' or type(entry.time) ~= 'number' or entry.time < 0
-			or entry.time >= math.huge or type(entry.text) ~= 'string' then
+			or entry.time >= math.huge or type(entry.text) ~= 'string' or not valid_notes(entry.notes) then
 			mp.osd_message('Неверный формат закладки. Файл не изменён.')
 			return
 		end
@@ -65,33 +74,75 @@ local function save(data)
 	mp.osd_message('Не удалось сохранить закладки')
 end
 
+local function visible_translation(start)
+	local result = mp.get_property_native('user-data/native-hover')
+	if not result or result.status ~= 'translated' or result.translation == ''
+		or result.cue_start ~= start or result.cue_track ~= mp.get_property('sid') then return end
+	if result.mode == 'line' then return result.translation end
+	return result.source .. ' — ' .. result.translation
+end
+
+function bookmarks.label(entry)
+	local title = entry.text ~= '' and entry.text or 'Момент'
+	if entry.notes and #entry.notes > 0 then
+		return table.concat(entry.notes, '\n') .. '\n' .. title
+	end
+	return title
+end
+
+function bookmarks.preview(text, size, gap, max_height)
+	local opts = {size = size, offset = gap, margin = gap, responsive = false}
+	local width = math.max(size, display.width - 4 * gap - size)
+	local wrapped, lines = wrap_text(text, opts, clamp(12, math.floor(width * 1.6 / size), 52))
+	-- Measure actual lines before ASS escapes their newlines.
+	local measured = text_width(wrapped, opts)
+	local scale = math.min(1, width / math.max(1, measured), math.max(1, max_height) / (size * (lines + 0.5)))
+	opts.size, opts.lines, opts.width_overwrite = size * scale, lines, measured * scale
+	return ass_escape(wrapped), opts
+end
+
 function bookmarks.add()
 	local data, entries = read()
 	local time = mp.get_property_number('time-pos')
 	if not data or not time then return end
 	local text = mp.get_property_bool('sub-visibility') and mp.get_property('sub-text', '') or ''
 	local start = mp.get_property_number('sub-start')
-	if start and text ~= '' then time = math.max(0, start + mp.get_property_number('sub-delay', 0)) end
-	for _, entry in ipairs(entries) do
-		if math.abs(entry.time - time) < 0.25 then
-			mp.osd_message('Закладка уже есть   ·   F7 — список')
-			return
-		end
+	local note
+	if start and text ~= '' then
+		time = math.max(0, start + mp.get_property_number('sub-delay', 0))
+		note = visible_translation(start)
 	end
-	entries[#entries + 1] = {time = time, text = text:gsub('%s+', ' ')}
-	table.sort(entries, function(a, b) return a.time < b.time end)
+	local target
+	for _, entry in ipairs(entries) do
+		if math.abs(entry.time - time) < 0.25 then target = entry; break end
+	end
+	if target and (not note or itable_index_of(target.notes or {}, note)) then
+		mp.osd_message('Закладка уже есть   ·   F7 — список')
+		return
+	end
+	if not target then
+		target = {time = time, text = text:gsub('%s+', ' ')}
+		entries[#entries + 1] = target
+		table.sort(entries, function(a, b) return a.time < b.time end)
+	end
+	if note then
+		target.notes = target.notes or {}
+		table.insert(target.notes, 1, note)
+	end
 	if save(data) then
 		state.bookmarks = entries
 		request_render()
-		mp.osd_message('Закладка ' .. mp.format_time(time) .. '   ·   F7 — список')
+		local action = note and 'Перевод сохранён' or 'Закладка ' .. mp.format_time(time)
+		mp.osd_message(action .. '   ·   F7 — список')
 	end
 end
 
 local function items_for(entries)
 	local items = {}
 	for i, entry in ipairs(entries) do
-		items[i] = {title = entry.text ~= '' and entry.text or 'Момент',
-			hint = mp.format_time(entry.time), value = entry.time,
+		local notes = entry.notes and #entry.notes > 0 and table.concat(entry.notes, '\n') or nil
+		items[i] = {title = entry.text ~= '' and entry.text or 'Момент', translations = notes,
+			hint = (notes and 'Перевод    ' or '') .. mp.format_time(entry.time), value = entry.time,
 			actions = {{name = 'remove', icon = 'delete', label = 'Удалить закладку (Del)'}}}
 	end
 	if #items == 0 then

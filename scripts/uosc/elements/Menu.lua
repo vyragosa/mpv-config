@@ -312,8 +312,10 @@ function Menu:update_content_dimensions()
 		title_opts.bold, title_opts.italic = true, false
 		local max_width = text_width(menu.title, title_opts) + 2 * self.item_padding
 
+		menu.has_translations = false
 		-- Estimate width of a widest item
 		for _, item in ipairs(menu.items) do
+			if item.translations then menu.has_translations = true end
 			local icon_width = item.icon and self.font_size or 0
 			item.title_width = text_width(item.title, title_opts)
 			item.hint_width = text_width(item.hint, hint_opts)
@@ -348,6 +350,9 @@ function Menu:update_dimensions()
 			self.scroll_step + self.separator_size + 1 or 0
 		local footnote_height = self.font_size * 1.5
 		local max_height = height_available - title_height - footnote_height
+		if self.type == 'bookmarks' and menu.has_translations then
+			max_height = math.min(max_height, math.max(2 * self.scroll_step, max_height - 7 * self.font_size))
+		end
 		local content_height = self.scroll_step * #menu.items
 		menu.height = math.min(content_height - self.item_spacing, max_height)
 		menu.top = clamp(
@@ -850,7 +855,7 @@ function search_items(items, query, recursive, prefix)
 	for _, item in ipairs(items) do
 		if item.selectable ~= false then
 			local prefixed_title = prefix and prefix .. ' / ' .. (item.title or '') or item.title
-			haystacks[#haystacks + 1] = item.title
+			haystacks[#haystacks + 1] = item.translations and (item.title .. ' ' .. item.translations) or item.title
 			flat_items[#flat_items + 1] = item
 
 			if item.items and recursive then
@@ -864,8 +869,8 @@ function search_items(items, query, recursive, prefix)
 	local fuzzy = fzy.filter(query, haystacks, false)
 	for _, match in ipairs(fuzzy) do
 		local idx, positions, score = match[1], match[2], match[3]
-		local matched_title = haystacks[idx]
 		local item = flat_items[idx]
+		local matched_title = item.title
 		local prefixed_title = prefix and prefix .. ' / ' .. (item.title or '') or item.title
 
 		if item.selectable ~= false and not (item.items and recursive) and not seen[item] then
@@ -1641,6 +1646,14 @@ function Menu:render()
 				local clip = '\\clip(' .. content_rect.ax .. ',' .. math.max(item_ay, content_rect.ay) .. ','
 					.. title_clip_bx .. ',' .. math.min(item_by, content_rect.by) .. ')'
 				local title_x, align = content_ax, 4
+				if self.type == 'bookmarks' and is_current and is_selected and item.translations then
+					local space = display.height - bg_rect.by - self.font_size * 2
+					if space >= self.font_size * 2 then
+						local text, opts = require('lib/bookmarks').preview(item.translations, self.font_size, self.gap, space)
+						opts.align = 2
+						ass:tooltip(bg_rect, text, opts)
+					end
+				end
 				if item.align == 'right' then
 					title_x, align = title_clip_bx, 6
 				elseif item.align == 'center' then

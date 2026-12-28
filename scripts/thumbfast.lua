@@ -401,8 +401,13 @@ local function info(w, h)
     local image = properties["current-tracks/video"] and properties["current-tracks/video"]["image"]
     local albumart = image and properties["current-tracks/video"]["albumart"]
 
+    local path = properties["path"]
+    local is_pipe = path == "-" or path == "/dev/stdin" or
+        (path ~= nil and (path:find("^fd://") or path:find("^fdclose://")) ~= nil)
+
     disabled = (w or 0) == 0 or (h or 0) == 0 or
         has_vid == 0 or
+        is_pipe or
         (properties["demuxer-via-network"] and not options.network) or
         (albumart and not options.audio) or
         (image and not albumart) or
@@ -502,28 +507,6 @@ local function spawn(time)
     else
         local client_script_path = options.socket..".run"
         table.insert(args, "--scripts="..client_script_path)
-    end
-
-    -- Jellyfin MPV Shim authenticates some streams with HTTP headers rather
-    -- than URL parameters. Keep the child decoder's request context in sync.
-    local headers = mp.get_property_native("http-header-fields", {})
-    if type(headers) == "table" then
-        for _, header in ipairs(headers) do
-            table.insert(args, "--http-header-fields-append=" .. header)
-        end
-    end
-    for _, option in ipairs({"user-agent", "referrer"}) do
-        local value = mp.get_property(option)
-        if value and value ~= "" then
-            table.insert(args, "--" .. option .. "=" .. value)
-        end
-    end
-    if mp.get_property_native("cookies", false) then
-        table.insert(args, "--cookies=yes")
-        local cookie_file = mp.get_property("cookies-file")
-        if cookie_file and cookie_file ~= "" then
-            table.insert(args, "--cookies-file=" .. mp.command_native({"expand-path", cookie_file}))
-        end
     end
 
     table.insert(args, "--")
@@ -702,7 +685,7 @@ local function request_seek()
 end
 
 local function check_new_thumb()
-    -- the slave might start writing to the file after checking existance and
+    -- the slave might start writing to the file after checking existence and
     -- validity but before actually moving the file, so move to a temporary
     -- location before validity check to make sure everything stays consistant
     -- and valid thumbnails don't get overwritten by invalid ones

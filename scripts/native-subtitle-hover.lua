@@ -3,59 +3,28 @@ local mp = require 'mp'
 local utils = require 'mp.utils'
 local options = {
     enabled = false,
-    compact_panel_always = false,
     source_lang = 'auto',
     target_lang = 'ru',
-    curl_bin = 'curl',
-    debounce = 0.18, -- accepted for older configs; prefetch/cache hits do not wait
-    prefetch_concurrency = 2,
+    curl_bin = 'curl.exe',
+    debounce = 0.18,
     tooltip_font_size = 26,
     tooltip_max_width = 560,
     highlight_enabled = true,
     highlight_color = '#40FFD54F', -- AARRGGBB; a light translucent yellow tint
-    diagnostics_file = '', -- optional local diagnostics; never enables remote control
-    diagnostics_seconds = 120,
 }
 require 'mp.options'.read_options(options, 'native-subtitle-hover')
 
-local enabled = options.enabled
-local caption = ''
-local lines = {}
-local geometry = {}
-local hovered = nil
-local translation = ''
-local status = enabled and 'ready' or 'disabled'
-local cache = {}
-local cache_entries = 0
-local cache_hits = 0
-local request_count = 0
-local job_queue = {}
-local jobs = {}
-local active_jobs = 0
-local caption_keys = {}
-local failed_jobs = {}
-local file_ended = false
-local measurements = {}
-local osc_suppressed = false
-local panel_compact = false
-local panel_hover_height = 0
-local panel_mode = nil
-local panel_saved_options = nil
-local panel_saved_mode = nil
-local panel_last_sent = nil
-local panel_epoch = 0
-local panel_restore_timer = nil
-local panel_overrides = {
-    ['osc-scalewindowed'] = '0.65',
-    ['osc-scalefullscreen'] = '0.65',
-    ['osc-scaleforcedwindow'] = '0.65',
-    ['osc-vidscale'] = 'yes',
-    ['osc-deadzonesize'] = '1',
-    ['osc-hidetimeout'] = '100',
-    ['osc-fadeduration'] = '60',
-}
-local diagnostic_started = mp.get_time()
-local diagnostic_written = -1
+local enabled = false
+local lines, geometry, measurements = {}, {}, {}
+local caption, translation = '', ''
+local hovered, pending, request
+local cache, cache_entries, request_count = {}, 0, 0
+local status = 'disabled'
+
+if options.curl_bin == 'curl.exe' and os.getenv('SystemRoot') then
+    options.curl_bin = utils.join_path(os.getenv('SystemRoot'), 'System32/curl.exe')
+end
+
 local measure = mp.create_osd_overlay('ass-events')
 measure.hidden = true
 measure.compute_bounds = true
@@ -87,55 +56,11 @@ local function contains(rect, x, y)
 end
 
 local function publish()
-    local queued = 0
-    for _, job in ipairs(job_queue) do
-        if job.state == 'queued' then queued = queued+1 end
-    end
-    local state = {
-        enabled = enabled,
-        status = status,
-        word = hovered and hovered.text or '',
-        lookup_word = hovered and hovered.lookup or '',
-        word_rect = hovered and hovered.rect or {},
-        line_rect = hovered and hovered.line_rect or {},
-        translation = translation,
-        tooltip_rect = geometry.tooltip_rect or {},
-        highlight_rect = highlight_rect or {},
-        highlight_active = highlight_rect ~= nil,
-        geometry = geometry,
-        line_count = #lines,
-        osc_suppressed = osc_suppressed,
-        panel_compact = panel_compact,
-        panel_hover_height = panel_hover_height,
-        panel_mode = panel_mode or '',
-        prefetch_queued = queued,
-        prefetch_active = active_jobs,
-        cache_entries = cache_entries,
-        request_count = request_count,
-        cache_hits = cache_hits,
-    }
-    if options.diagnostics_file ~= '' then
-        state.source_text = caption
-        state.native_style = {
-            font=mp.get_property('sub-font'), font_size=mp.get_property_number('sub-font-size'),
-            scale=mp.get_property_number('sub-scale'), pos=mp.get_property_number('sub-pos'),
-            margin_y=mp.get_property_number('sub-margin-y'),
-        }
-        state.osc_actual = mp.get_property_native('user-data/osc-visibility')
-        state.osc_builtin = mp.get_property_bool('osc')
-        state.osc_saved = panel_saved_mode
-        state.osc_options = {}
-        for key, value in pairs(mp.get_property_native('options/script-opts', {})) do
-            if key:match('^osc%-') and not key:match('title') then state.osc_options[key]=value end
-        end
-    end
-    mp.set_property_native('user-data/native-hover', state)
-    local now = mp.get_time()
-    if options.diagnostics_file ~= '' and now-diagnostic_started <= options.diagnostics_seconds
-        and now-diagnostic_written >= 0.1 then
-        local file = io.open(options.diagnostics_file, 'w')
-        if file then file:write(utils.format_json(state)); file:close(); diagnostic_written=now end
-    end
+    mp.set_property_native('user-data/native-hover', {
+        enabled = enabled, status = status, request_count = request_count,
+        geometry = geometry, word = hovered and hovered.text or '',
+        translation = translation, highlight_rect = highlight_rect or {},
+    })
 end
 
 local function clear_tooltip()
@@ -171,98 +96,12 @@ local function draw_highlight()
     highlight_rect = {x0=x0,y0=y0,x1=x1,y1=y1}
 end
 
-local function osc_visibility()
-    for _, property in ipairs({'user-data/osc-visibility', 'user-data/osc/visibility'}) do
-        local value = mp.get_property_native(property)
-        if type(value) == 'string' then
-            if value:sub(1,1) == '"' then value = utils.parse_json(value) end
-            if value == 'auto' or value == 'always' or value == 'never' then return value end
-        end
-    end
-    return nil
-end
-
-local function current_script_options()
-    local result = {}
-    for key, value in pairs(mp.get_property_native('options/script-opts', {})) do
-        result[key] = value
-    end
-    return result
-end
-
-local function update_panel(mouse)
-    if not panel_compact or (not enabled and not options.compact_panel_always) then return end
-    local dim = mp.get_property_native('osd-dimensions', {})
-    local height = dim.h or 0
-    panel_hover_height = math.ceil(56*height/720*0.65)+2
-    mouse = mouse or mp.get_property_native('mouse-pos', {})
-    local on_caption = false
-    if finite(mouse.x) and finite(mouse.y) then
-        for _, row in ipairs(lines) do
-            if contains(row.rect, mouse.x, mouse.y) then on_caption=true; break end
-        end
-    end
-    local over_panel = mouse.hover and finite(mouse.y) and height > 0 and
-        mouse.y >= height-panel_hover_height and mouse.y <= height and not on_caption
-    local desired = over_panel and 'always' or 'never'
-    osc_suppressed = mouse.hover and on_caption and desired == 'never' or false
-    if panel_mode ~= desired then panel_last_sent = nil end
-    panel_mode = desired
-    if osc_visibility() ~= desired and panel_last_sent ~= desired then
-        panel_last_sent = desired
-        if desired == 'never' then mp.commandv('script-message-to', 'thumbfast', 'clear') end
-        mp.commandv('script-message', 'osc-visibility', desired, 'yes')
-    end
-end
-
-local function activate_panel()
-    if panel_compact then return end
-    panel_epoch = panel_epoch+1
-    if panel_restore_timer then panel_restore_timer:kill(); panel_restore_timer=nil end
-    panel_saved_mode = osc_visibility() or 'auto'
-    local live = current_script_options()
-    panel_saved_options = {}
-    for key, value in pairs(panel_overrides) do
-        -- A missing entry is restored by removing our temporary override.
-        panel_saved_options[key] = {present=live[key] ~= nil, value=live[key]}
-        live[key] = value
-    end
-    panel_compact = true
-    panel_mode, panel_last_sent = nil, nil
-    mp.set_property_native('options/script-opts', live)
-    update_panel()
-end
-
-local function deactivate_panel(shutdown)
-    if not panel_compact then return end
-    panel_epoch = panel_epoch+1
-    local epoch, restore_mode = panel_epoch, panel_saved_mode or 'auto'
-    panel_compact, osc_suppressed = false, false
-    panel_mode, panel_last_sent, panel_hover_height = nil, nil, 0
-    local live = current_script_options()
-    for key, saved in pairs(panel_saved_options or {}) do
-        live[key] = saved.present and saved.value or nil
-    end
-    panel_saved_options, panel_saved_mode = nil, nil
-    mp.set_property_native('options/script-opts', live)
-    mp.commandv('script-message', 'osc-visibility', restore_mode, 'yes')
-    if not shutdown then
-        -- options.lua callbacks can reset visibility after restoring their options.
-        panel_restore_timer = mp.add_timeout(0.05, function()
-            panel_restore_timer=nil
-            if not enabled and not panel_compact and panel_epoch==epoch then
-                mp.commandv('script-message', 'osc-visibility', restore_mode, 'yes')
-            end
-        end)
-    end
-end
-
 local function leave_caption()
+    if pending then pending:kill(); pending = nil end
+    if request then mp.abort_async_command(request); request = nil end
     hovered = nil
     clear_tooltip()
     clear_highlight()
-    osc_suppressed = false
-    update_panel()
     status = enabled and 'ready' or 'disabled'
     publish()
 end
@@ -338,7 +177,7 @@ local function rebuild_geometry()
     geometry.video_rect = {x0=left, y0=top, x1=right, y1=bottom}
     if not finite(font_size) or font_size < 1 then return end
     local margin_x = number('sub-margin-x', 19)*scale
-    local margin_y = number('sub-margin-y', 34)*scale
+    local margin_y = (number('sub-margin-y', 34) + number('sub-margin-y-offset', 0))*scale
     local align_x = mp.get_property('sub-align-x', 'center')
     local align_y = mp.get_property('sub-align-y', 'bottom')
     local area_left, area_right = use_margins and 0 or left, use_margins and width or right
@@ -448,62 +287,20 @@ local function uri_encode(text)
     return (text:gsub('[^A-Za-z0-9%-%._~]', function(byte) return string.format('%%%02X', byte:byte()) end))
 end
 
-local function translation_key(word)
-    return options.source_lang .. ':' .. options.target_lang .. ':' .. word
-end
-
-local function cancel_job(job)
-    if job.state == 'cancelled' or job.state == 'done' then return end
-    if job.state == 'active' then active_jobs = math.max(0,active_jobs-1) end
-    job.state = 'cancelled'
-    if jobs[job.key] == job then jobs[job.key] = nil end
-    if job.handle then mp.abort_async_command(job.handle); job.handle = nil end
-end
-
-local function cancel_all_jobs()
-    local pending = {}
-    for _, job in pairs(jobs) do pending[#pending+1] = job end
-    for _, job in ipairs(pending) do cancel_job(job) end
-    job_queue, jobs, caption_keys, failed_jobs = {}, {}, {}, {}
-    active_jobs = 0
-end
-
-local function queue_job(word, priority)
-    local key = translation_key(word)
-    if cache[key] then return end
-    local job = jobs[key]
-    if job then
-        if priority and job.state == 'queued' then
-            for index, candidate in ipairs(job_queue) do
-                if candidate == job then table.remove(job_queue,index); break end
-            end
-            table.insert(job_queue,1,job)
-        end
-        return
-    end
-    job = {key=key,word=word,state='queued'}
-    jobs[key] = job
-    if priority then table.insert(job_queue,1,job)
-    else job_queue[#job_queue+1] = job end
-end
-
-local pump_jobs
-local function start_job(job)
-    job.state = 'active'
-    active_jobs, request_count = active_jobs+1, request_count+1
-    if hovered and translation_key(hovered.lookup) == job.key then status='translating' end
+-- Only the word the pointer settles on is sent to the translation service.
+local function translate(word)
+    pending = nil
+    status = 'translating'
+    request_count = request_count + 1
     local url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' ..
-        uri_encode(options.source_lang) .. '&tl=' .. uri_encode(options.target_lang) .. '&dt=t&q=' .. uri_encode(job.word)
-    job.handle = mp.command_native_async({
-        name='subprocess', playback_only=false, capture_stdout=true, capture_stderr=true,
-        args={options.curl_bin, '--silent', '--show-error', '--fail', '--location',
-            '--connect-timeout', '5', '--max-time', '12', url},
+        uri_encode(options.source_lang) .. '&tl=' .. uri_encode(options.target_lang) .. '&dt=t&dt=bd&q=' .. uri_encode(word.lookup)
+    local handle
+    handle = mp.command_native_async({
+        name='subprocess', playback_only=true, capture_stdout=true, capture_stderr=true,
+        args={options.curl_bin, '--disable', '--silent', '--fail', '--connect-timeout', '4', '--max-time', '8', url},
     }, function(success, result)
-        -- An aborted job may report after its replacement has already started.
-        if job.state ~= 'active' or jobs[job.key] ~= job then return end
-        job.state, job.handle = 'done', nil
-        jobs[job.key] = nil
-        active_jobs = math.max(0,active_jobs-1)
+        if handle ~= request or hovered ~= word then return end
+        request = nil
         local pieces = {}
         if success and result and result.status == 0 then
             local data = utils.parse_json(result.stdout or '')
@@ -511,157 +308,114 @@ local function start_job(job)
                 for _, piece in ipairs(data[1]) do
                     if type(piece)=='table' and type(piece[1])=='string' then pieces[#pieces+1]=piece[1] end
                 end
+                -- Include common alternatives for ambiguous words, without sending the sentence.
+                local primary = table.concat(pieces)
+                local seen = {[primary] = true}
+                if primary ~= '' and type(data[2]) == 'table' then
+                    for _, group in ipairs(data[2]) do
+                        local alternative = type(group) == 'table' and type(group[2]) == 'table' and group[2][1]
+                        if type(alternative) == 'string' and not seen[alternative] then
+                            seen[alternative] = true
+                            pieces[#pieces+1] = ' · ' .. alternative
+                            if #pieces >= 3 then break end
+                        end
+                    end
+                end
             end
         end
-        local translated = table.concat(pieces)
-        if translated ~= '' then
-            if not cache[job.key] then cache_entries = cache_entries+1 end
-            cache[job.key] = translated
-        else failed_jobs[job.key] = true end
-        -- Prefetch remains useful after the pointer moves; only display a result
-        -- if this same word is still under the pointer in the current caption.
-        if enabled and not file_ended and hovered and caption_keys[job.key] and
-            translation_key(hovered.lookup) == job.key then
-            if translated ~= '' then status='translated'; draw_tooltip(translated)
-            else status='translation unavailable' end
+        local text = table.concat(pieces)
+        if text ~= '' then
+            if cache_entries >= 512 then cache, cache_entries = {}, 0 end
+            cache[word.lookup] = text
+            cache_entries = cache_entries + 1
+            status = 'translated'
+            draw_tooltip(text)
+        else
+            status = 'unavailable'
+            draw_tooltip('Перевод недоступен')
         end
-        pump_jobs()
         publish()
     end)
+    request = handle
+    publish()
 end
 
-pump_jobs = function()
-    if not enabled or file_ended then return end
-    local limit = math.max(1,math.min(8,math.floor(tonumber(options.prefetch_concurrency) or 2)))
-    while active_jobs < limit and #job_queue > 0 do
-        local job = table.remove(job_queue,1)
-        if job.state == 'queued' and jobs[job.key] == job and caption_keys[job.key] then
-            start_job(job)
-        end
-    end
-end
-
-local function sync_caption_jobs()
-    if not enabled or file_ended then cancel_all_jobs(); return end
-    local keys, words = {}, {}
+local function word_at(mouse)
+    if not mouse or not mouse.hover or not finite(mouse.x) or not finite(mouse.y) then return end
     for _, row in ipairs(lines) do
-        for _, word in ipairs(row.words) do
-            if word.lookup ~= '' then
-                local key = translation_key(word.lookup)
-                if not keys[key] then keys[key]=true; words[#words+1]=word.lookup end
+        if contains(row.rect, mouse.x, mouse.y) then
+            for _, word in ipairs(row.words) do
+                if word.lookup ~= '' and contains(word.rect, mouse.x, mouse.y) then return word end
             end
         end
-    end
-    caption_keys = keys
-    local obsolete = {}
-    for key, job in pairs(jobs) do
-        if not keys[key] then obsolete[#obsolete+1]=job end
-    end
-    for _, job in ipairs(obsolete) do cancel_job(job) end
-    local retained = {}
-    for _, job in ipairs(job_queue) do
-        if job.state == 'queued' and keys[job.key] then retained[#retained+1]=job end
-    end
-    job_queue = retained
-    for _, word in ipairs(words) do
-        if not failed_jobs[translation_key(word)] then queue_job(word,false) end
     end
 end
 
 local function mouse_changed(_, mouse)
-    mouse = mouse or mp.get_property_native('mouse-pos', {})
-    update_panel(mouse)
-    if not enabled then
-        if panel_compact then publish() end
-        return
-    end
-    if file_ended then leave_caption(); return end
-    if not mouse.hover or not finite(mouse.x) or not finite(mouse.y) then leave_caption(); return end
-    local word, on_caption = nil, false
-    for _, row in ipairs(lines) do
-        if contains(row.rect,mouse.x,mouse.y) then
-            on_caption=true
-            for _, candidate in ipairs(row.words) do
-                if candidate.lookup ~= '' and contains(candidate.rect,mouse.x,mouse.y) then word=candidate; break end
-            end
-            if word then break end
-        end
-    end
-    osc_suppressed = on_caption and panel_mode == 'never'
-    if not word then
-        hovered=nil; clear_tooltip(); clear_highlight(); status='ready'; publish(); return
-    end
-    if hovered and hovered.id==word.id then return end
-    clear_tooltip(); hovered=word; status='waiting'
-    draw_highlight()
-    local key = translation_key(word.lookup)
-    if cache[key] then
-        cache_hits = cache_hits+1
-        status='translated'; draw_tooltip(cache[key])
-    else
-        -- Promote an existing queued prefetch rather than make a duplicate.
-        queue_job(word.lookup,true)
-        pump_jobs()
-        if jobs[key] and jobs[key].state == 'active' then status='translating' end
-    end
-    publish()
-end
-
-local function refresh()
-    if not enabled and not options.compact_panel_always then return end
-    hovered=nil; clear_tooltip(); clear_highlight()
-    local next_caption = file_ended and '' or mp.get_property('sub-text','')
-    if next_caption ~= caption then failed_jobs = {} end
-    caption=next_caption
-    rebuild_geometry()
-    if enabled then sync_caption_jobs() end
-    status=enabled and 'ready' or 'disabled'
-    mouse_changed()
-    if enabled then pump_jobs() end
-    publish()
-end
-
-local function toggle()
-    enabled=not enabled
-    if enabled then activate_panel(); refresh()
-    else
-        cancel_all_jobs(); leave_caption()
-        if not options.compact_panel_always then deactivate_panel() end
-    end
-    mp.osd_message('Hover translation: ' .. (enabled and 'on' or 'off'),1)
-    publish()
-end
-
-mp.register_script_message('native-hover-toggle',toggle)
-mp.register_script_message('native-hover-diagnostics',publish)
-mp.observe_property('mouse-pos','native',mouse_changed)
-local function osc_visibility_changed()
-    if not panel_compact or (not enabled and not options.compact_panel_always) then return end
-    panel_last_sent=nil
-    update_panel()
-    publish()
-end
-mp.observe_property('user-data/osc-visibility','string',osc_visibility_changed)
-mp.observe_property('user-data/osc/visibility','string',osc_visibility_changed)
-for _, property in ipairs({
-    'sub-text','osd-dimensions','sid','sub-font','sub-font-size','sub-scale','sub-pos',
-    'sub-margin-x','sub-margin-y','sub-align-x','sub-align-y','sub-justify',
-    'sub-scale-by-window','sub-scale-with-window','sub-use-margins','sub-bold',
-    'sub-italic','sub-spacing','sub-visibility',
-}) do mp.observe_property(property,'native',refresh) end
-mp.register_event('start-file',function() file_ended=false end)
-mp.register_event('end-file',function()
-    file_ended=true
-    cancel_all_jobs()
-    caption, lines, geometry = '', {}, {}
+    if not enabled then return end
+    local word = word_at(mouse)
+    if word and mp.get_property_native('user-data/uosc/menu/type') then word = nil end
+    if hovered == word then return end
     leave_caption()
+    if not word then return end
+    hovered = word
+    draw_highlight()
+    if cache[word.lookup] then
+        status = 'translated'
+        draw_tooltip(cache[word.lookup])
+    else
+        status = 'waiting'
+        pending = mp.add_timeout(options.debounce, function() translate(word) end)
+    end
+    publish()
+end
+
+local refresh_pending = false
+local function refresh()
+    refresh_pending = false
+    if not enabled then return end
+    leave_caption()
+    caption = mp.get_property_bool('sub-visibility') and mp.get_property('sub-text', '') or ''
+    rebuild_geometry()
+    mouse_changed(nil, mp.get_property_native('mouse-pos'))
+    publish()
+end
+
+local function schedule_refresh()
+    if not refresh_pending then
+        refresh_pending = true
+        mp.add_timeout(0, refresh)
+    end
+end
+
+local function set_enabled(value)
+    enabled = value
+    if enabled then
+        mp.observe_property('mouse-pos', 'native', mouse_changed)
+        for _, property in ipairs({
+            'sub-text','osd-dimensions','sid','sub-font','sub-font-size','sub-scale','sub-pos',
+            'sub-margin-x','sub-margin-y','sub-margin-y-offset','sub-align-x','sub-align-y','sub-justify',
+            'sub-scale-by-window','sub-scale-with-window','sub-use-margins','sub-bold',
+            'sub-italic','sub-spacing','sub-visibility','user-data/uosc/menu/type',
+        }) do mp.observe_property(property, 'native', schedule_refresh) end
+    else
+        mp.unobserve_property(mouse_changed)
+        mp.unobserve_property(schedule_refresh)
+        caption, lines, geometry, measurements = '', {}, {}, {}
+        leave_caption()
+        measure:remove()
+    end
+end
+
+mp.register_script_message('native-hover-toggle', function()
+    set_enabled(not enabled)
+    mp.osd_message(enabled and 'Перевод по наведению включён' or 'Перевод по наведению выключен', 1)
 end)
-mp.register_event('shutdown',function()
-    enabled=false
-    cancel_all_jobs()
-    if panel_restore_timer then panel_restore_timer:kill(); panel_restore_timer=nil end
-    deactivate_panel(true)
-    tooltip:remove(); highlight:remove(); measure:remove()
+mp.register_event('end-file', function()
+    if enabled then
+        caption, lines, geometry, measurements = '', {}, {}, {}
+        leave_caption()
+    end
 end)
-if enabled or options.compact_panel_always then activate_panel(); refresh() end
+if options.enabled then set_enabled(true) end
 publish()

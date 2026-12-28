@@ -72,6 +72,10 @@ function handle_sub_change(_, sub_end)
 end
 
 function replay_sub()
+	if not mp.get_property_number('sid') then
+		mp.osd_message("Сначала выберите субтитры")
+		return
+	end
 	-- prevent pause if pausing at start is enabled
 	if pause_at_start then skip_next = true end
 

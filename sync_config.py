@@ -152,7 +152,7 @@ def atomic_write(path, data):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, help="Source; default APPDATA/jellyfin-mpv-shim")
+    parser.add_argument("--source", type=Path, help="Source; default APPDATA/mpv")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="Compare only; exit 1 when snapshots differ")
     mode.add_argument("--list", action="store_true", help="Print the effective source file list as JSON")
@@ -160,7 +160,7 @@ def main():
     if args.source is None:
         if not os.environ.get("APPDATA"):
             parser.error("APPDATA is unavailable; pass --source")
-        args.source = Path(os.environ["APPDATA"]) / "jellyfin-mpv-shim"
+        args.source = Path(os.environ["APPDATA"]) / "mpv"
     source = args.source.resolve()
     if not source.is_dir() or source == ROOT:
         parser.error("Source must be the active configuration or a separate fixture directory")

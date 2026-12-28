@@ -1,0 +1,10 @@
+*.conf text eol=lf
+*.lua text eol=lf
+*.json text eol=lf
+*.py text eol=lf
+scripts/**/LICENSE text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.ps1 text eol=lf
+*.otf binary
+*.ttf binary

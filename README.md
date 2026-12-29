@@ -4,6 +4,20 @@
 Откройте видео в Проводнике. Подведите мышь к нижнему краю для доступа к шкале и кнопкам.
 **Правая кнопка мыши** или **F1** открывает меню. Начните печатать, чтобы найти команду.
 
+## Отдельные плагины
+
+Для своего профиля mpv можно скачать каждый плагин отдельно. В готовом профиле
+перевод и закладки уже работают, а автообновление подключается при установке с `-PlayerDir`.
+
+| Плагин и инструкция | Что делает | Скачать |
+|---|---|---|
+| [Native Subtitle Hover](https://github.com/vyragosa/mpv-native-subtitle-hover) | Переводит слово по наведению и реплику по F5. Нужны текстовые субтитры и curl. | [ZIP](https://github.com/vyragosa/mpv-native-subtitle-hover/releases/latest/download/mpv-native-subtitle-hover.zip) |
+| [uosc Bookmarks](https://github.com/vyragosa/mpv-uosc-bookmarks) | Сохраняет моменты, реплики и переводы по F6. Поиск по F7. Для отдельной установки нужен uosc 5.13.0. | [ZIP](https://github.com/vyragosa/mpv-uosc-bookmarks/releases/latest/download/mpv-uosc-bookmarks.zip) |
+| [Update on Exit](https://github.com/vyragosa/mpv-update-on-exit) | Раз в неделю при выходе обновляет mpv и FFmpeg для Windows x64. | [ZIP](https://github.com/vyragosa/mpv-update-on-exit/releases/latest/download/mpv-update-on-exit.zip) |
+
+Авторский код этих трёх плагинов опубликован под MIT. Изменения в меню и шкале
+uosc сохраняют [LGPL 2.1](licenses/uosc-LGPL-2.1.txt). Подробнее о [сторонних компонентах и их лицензиях](UPSTREAM.md).
+
 ## Управление
 
 | Действие | Мышь и клавиши |

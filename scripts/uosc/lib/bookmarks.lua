@@ -137,7 +137,7 @@ function bookmarks.add(path, position, cue, delay, visible, caption, track, tran
 		if math.abs(entry.time - time) < 0.25 then target = entry; break end
 	end
 	if target and (not note or itable_index_of(target.notes or {}, note)) then
-		mp.osd_message('Закладка уже есть   ·   F7 — список')
+		show_feedback('Закладка уже есть')
 		return
 	end
 	if not target then
@@ -153,7 +153,7 @@ function bookmarks.add(path, position, cue, delay, visible, caption, track, tran
 		state.bookmarks = entries
 		request_render()
 		local action = note and 'Перевод сохранён' or 'Закладка ' .. mp.format_time(time)
-		mp.osd_message(action .. '   ·   F7 — список')
+		show_feedback(action)
 	end
 end
 
@@ -162,7 +162,7 @@ local function items_for(entries)
 	for i, entry in ipairs(entries) do
 		local notes = entry.notes and #entry.notes > 0 and table.concat(entry.notes, '\n') or nil
 		items[i] = {title = entry.text ~= '' and entry.text or 'Момент', translations = notes,
-			hint = (notes and 'Перевод    ' or '') .. mp.format_time(entry.time), value = entry.time,
+			hint = mp.format_time(entry.time), value = entry.time,
 			actions = {{name = 'remove', icon = 'delete', label = 'Удалить закладку (Del)'}}}
 	end
 	if #items == 0 then
@@ -193,7 +193,8 @@ function bookmarks.open()
 				menu:update_items(items_for(current))
 			end
 		elseif event.type == 'activate' then
-			menu:close()
+			-- Release navigation keys before the seek even with uosc animations enabled.
+			menu:close(true)
 			if event.value == 'add' then bookmarks.add()
 			else mp.commandv('seek', event.value, 'absolute+exact') end
 		end

@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
 local Element = require('elements/Element')
 
 ---@class PauseIndicator : Element
@@ -54,7 +55,10 @@ function PauseIndicator:on_options()
 end
 
 function PauseIndicator:render()
-	if self.opacity == 0 then return end
+	if self.opacity == 0 or Elements.menu then return end
+	-- The transport button already reflects pause. Keep flashes off translations.
+	if self.type == 'flash' and (state.translating or (Elements:maybe('controls', 'get_visibility') or 0) > 0
+		or Elements:maybe('timeline', 'get_is_hovered')) then return end
 
 	local ass = assdraw.ass_new()
 

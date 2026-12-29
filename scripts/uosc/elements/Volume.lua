@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
 local Element = require('elements/Element')
 
 --[[ VolumeSlider ]]
@@ -215,7 +216,7 @@ function Volume:destroy()
 end
 
 function Volume:get_visibility()
-	if not state.is_idle and not state.has_audio then return 0 end
+	if not state.has_audio then return 0 end
 	return self.slider.pressed and 1 or Elements:maybe('timeline', 'get_is_hovered') and -1
 		or Element.get_visibility(self)
 end
@@ -225,17 +226,22 @@ function Volume:update_dimensions()
 	local min_y = Elements:v('top_bar', 'by') or Elements:v('window_border', 'size', 0)
 	local max_y = Elements:v('controls', 'ay') or Elements:v('timeline', 'ay')
 		or display.height - Elements:v('window_border', 'size', 0)
+	max_y = max_y - Elements:v('controls', 'label_space', 0)
+	-- Long subtitles wrap to more lines when a landscape film is letterboxed.
+	if state.has_sub and display.width < display.height then max_y = math.min(max_y, display.height * 0.56) end
 	local available_height = max_y - min_y
 	local max_height = available_height * 0.8
 	local height = round(math.min(self.size * 8, max_height))
-	self.enabled = height > self.size * 2 -- don't render if too small
+	self.compact = height <= self.size * 2
+	self.enabled = height >= self.size
+	if self.compact then height = self.size end
 	local margin = (self.size / 2) + Elements:v('window_border', 'size', 0)
 	self.ax = round(options.volume == 'left' and margin or display.width - margin - self.size)
 	self.ay = min_y + round((available_height - height) / 2)
 	self.bx = round(self.ax + self.size)
 	self.by = round(self.ay + height)
 	self.mute_ay = self.by - self.size
-	self.slider.enabled = self.enabled
+	self.slider.enabled = self.enabled and not self.compact
 	self.slider:set_coordinates(self.ax, self.ay, self.bx, self.mute_ay)
 end
 
@@ -243,6 +249,7 @@ function Volume:on_display() self:update_dimensions() end
 function Volume:on_prop_border() self:update_dimensions() end
 function Volume:on_prop_title_bar() self:update_dimensions() end
 function Volume:on_prop_volume_max() self:update_dimensions() end
+function Volume:on_dispositions() self:update_dimensions() end
 function Volume:on_controls_reflow() self:update_dimensions() end
 function Volume:on_options() self:update_dimensions() end
 
@@ -262,6 +269,17 @@ function Volume:render()
 	local ass = assdraw.ass_new()
 	local width_half = (mute_rect.bx - mute_rect.ax) / 2
 	local height_half = (mute_rect.by - mute_rect.ay) / 2
+	if self.compact then
+		cursor:zone('wheel_up', self, function() self.slider:handle_wheel_up() end)
+		cursor:zone('wheel_down', self, function() self.slider:handle_wheel_down() end)
+		ass:rect(self.ax, self.ay, self.bx, self.by, {color = bg, opacity = visibility, radius = state.radius})
+		if not state.mute then
+			ass:txt(self.ax + width_half, self.ay + height_half, 5, tostring(round(state.volume)), {
+				size = round(self.size * 0.46), color = fg, opacity = visibility,
+			})
+			return ass
+		end
+	end
 	local icon_size = math.min(width_half, height_half) * 1.5
 	local icon_name, horizontal_shift = 'volume_up', 0
 	if state.mute then
@@ -271,12 +289,8 @@ function Volume:render()
 	elseif state.volume <= 60 then
 		icon_name, horizontal_shift = 'volume_down', height_half * 0.125
 	end
-	local underlay_opacity = {main = visibility * 0.3, border = visibility}
-	ass:icon(mute_rect.ax + width_half, mute_rect.ay + height_half, icon_size, 'volume_up',
-		{border = options.text_border * state.scale, opacity = underlay_opacity, align = 5}
-	)
 	ass:icon(mute_rect.ax + width_half - horizontal_shift, mute_rect.ay + height_half, icon_size, icon_name,
-		{opacity = visibility, align = 5}
+		{border = options.text_border * state.scale, opacity = visibility, align = 5}
 	)
 	return ass
 end

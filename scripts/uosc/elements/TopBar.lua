@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
 local Element = require('elements/Element')
 
 ---@alias TopBarButtonProps {icon: string; hover_fg?: string; hover_bg?: string; command: (fun():string)}
@@ -42,9 +43,9 @@ end
 
 ---@return string|nil
 local function expand_template(template)
-	-- escape ASS, and strip newlines and trailing slashes and trim whitespace
+	-- Strip newlines and trailing slashes and trim whitespace
 	local tmp = mp.command_native({'expand-text', template}):gsub('\\n', ' '):gsub('[\\%s]+$', ''):gsub('^%s+', '')
-	return tmp and tmp ~= '' and ass_escape(tmp) or nil
+	return tmp and tmp ~= '' and tmp or nil
 end
 
 function TopBar:add_template_listener(template, callback)
@@ -145,7 +146,7 @@ function TopBar:select_current_chapter()
 		_, current_chapter = itable_find(state.chapters, function(c) return state.time >= c.time end, #state.chapters, 1)
 	end
 	local new_chapter_index = current_chapter and current_chapter.index
-	if current_chapter_index ~= new_chapter_index then
+	if current_chapter_index ~= new_chapter_index or self.current_chapter ~= current_chapter then
 		self.current_chapter = current_chapter
 		if itable_has(config.top_bar_flash_on, 'chapter') then
 			self:flash()
@@ -166,14 +167,18 @@ function TopBar:update_dimensions()
 	if self.render_titles.alt and options.top_bar_alt_title_place == 'below' then
 		min_hitbox_height = min_hitbox_height + self.title_spacing + self.alt_title_size
 	end
-	if self.current_chapter then
+	self.show_chapter = self.current_chapter and not self.current_chapter.is_clock
+		and self.current_chapter.title ~= self.render_titles.main
+		and display.height - (state.secondary_space or 0) >= self.size * 7 and display.width >= self.size * 12
+	if self.show_chapter then
 		min_hitbox_height = min_hitbox_height + self.title_spacing + self.chapter_size
 	end
 	self.ax = window_border_size
 	self.ay = window_border_size
+	self.content_ay = self.ay + (state.secondary_space or 0)
 	self.bx = display.width - window_border_size
 	-- We extend the hitbox so that people with low proximity options can still click on chapter button
-	self.by = math.max(self.size + window_border_size, min_hitbox_height - options.proximity_in)
+	self.by = self.content_ay + math.max(self.size, min_hitbox_height - options.proximity_in)
 end
 
 function TopBar:toggle_title()
@@ -228,7 +233,7 @@ function TopBar:render()
 	local ass = assdraw.ass_new()
 	-- `by` might be artificially extended so people with low proximity options
 	-- can still click on chapter button, so we can't use it for rendering.
-	local ax, ay, bx, by = self.ax, self.ay, self.bx, self.ay + self.size
+	local ax, ay, bx, by = self.ax, self.content_ay, self.bx, self.content_ay + self.size
 	local margin = math.floor((self.size - self.font_size) / 4)
 
 	-- Window controls
@@ -271,11 +276,11 @@ function TopBar:render()
 	end
 
 	-- Window title
-	local main_title, alt_title = self.render_titles.main, self.render_titles.alt
-	if main_title or state.has_playlist then
+	local main_title, alt_title = self.feedback or self.render_titles.main, self.render_titles.alt
+	if (main_title and not state.is_idle) or state.has_playlist then
 		local padding = round(self.font_size / 2)
 		local left_aligned = options.top_bar_controls == 'left'
-		local title_ax, title_bx, title_ay = ax + margin, bx - margin, self.ay + margin
+		local title_ax, title_bx, title_ay = ax + margin, bx - margin, ay + margin
 
 		-- Playlist position
 		if state.has_playlist then
@@ -318,6 +323,7 @@ function TopBar:render()
 					border_color = bg,
 					clip = string.format('\\clip(%d, %d, %d, %d)', self.ax, ay, title_bx, by),
 				}
+				main_title = fit_text(main_title, title_bx - title_ax - padding * 2, opts)
 				local rect_ideal_width = round(text_width(main_title, opts) + padding * 2)
 				local rect_width = math.min(rect_ideal_width, title_bx - title_ax)
 				local ax = left_aligned and title_bx - rect_width or title_ax
@@ -333,7 +339,7 @@ function TopBar:render()
 				})
 				local align = left_aligned and rect_ideal_width == rect_width and 6 or 4
 				local x = align == 6 and title_rect.bx - padding or ax + padding
-				ass:txt(x, ay + (self.size / 2), align, main_title, opts)
+				ass:txt(x, ay + (self.size / 2), align, ass_escape(main_title), opts)
 				title_ay = by + self.title_spacing
 			end
 
@@ -348,6 +354,7 @@ function TopBar:render()
 					border_color = bg,
 					opacity = visibility,
 				}
+				alt_title = fit_text(alt_title, title_bx - title_ax - padding * 2, opts)
 				local rect_ideal_width = round(text_width(alt_title, opts) + padding * 2)
 				local rect_width = math.min(rect_ideal_width, title_bx - title_ax)
 				local ax = left_aligned and title_bx - rect_width or title_ax
@@ -358,20 +365,13 @@ function TopBar:render()
 				})
 				local align = left_aligned and rect_ideal_width == rect_width and 6 or 4
 				local x = align == 6 and bx - padding or ax + padding
-				ass:txt(x, title_ay + self.alt_title_size / 2, align, alt_title, opts)
+				ass:txt(x, title_ay + self.alt_title_size / 2, align, ass_escape(alt_title), opts)
 				title_ay = by + self.title_spacing
 			end
 
 			-- Current chapter
-			if self.current_chapter then
-				local padding_half = round(padding / 2)
-				local prefix, postfix = left_aligned and '' or '└ ', left_aligned and ' ┘' or ''
-				local text = prefix .. self.current_chapter.index .. ': ' .. self.current_chapter.title .. postfix
-				local next_chapter = state.chapters[self.current_chapter.index + 1]
-				local chapter_end = next_chapter and next_chapter.time or state.duration or 0
-				local remaining_time = ((state.time or 0) - chapter_end) /
-					(options.destination_time == 'time-remaining' and 1 or state.speed)
-				local remaining_human = format_time(remaining_time, math.abs(remaining_time))
+			if self.show_chapter then
+				local text = self.current_chapter.title
 				local opts = {
 					size = round(self.chapter_size * 0.77),
 					italic = true,
@@ -381,13 +381,9 @@ function TopBar:render()
 					border_color = bg,
 					opacity = visibility * 0.8,
 				}
-				local remaining_width = timestamp_width(remaining_human, opts)
-				local remaining_box_width = remaining_width + padding_half * 2
-
-				-- Title
-				local max_bx = title_bx - remaining_box_width - self.title_spacing
+				text = fit_text(text, title_bx - title_ax - padding * 2, opts)
 				local rect_ideal_width = round(text_width(text, opts) + padding * 2)
-				local rect_width = math.min(rect_ideal_width, max_bx - title_ax)
+				local rect_width = math.min(rect_ideal_width, title_bx - title_ax)
 				local ax = left_aligned and title_bx - rect_width or title_ax
 				local rect = {
 					ax = ax,
@@ -401,20 +397,8 @@ function TopBar:render()
 				})
 				local align = left_aligned and rect_ideal_width == rect_width and 6 or 4
 				local x = align == 6 and rect.bx - padding or rect.ax + padding
-				ass:txt(x, rect.ay + self.chapter_size / 2, align, text, opts)
+				ass:txt(x, rect.ay + self.chapter_size / 2, align, ass_escape(text), opts)
 
-				-- Time
-				local time_ax = left_aligned
-					and rect.ax - self.title_spacing - remaining_box_width or rect.bx + self.title_spacing
-				local time_bx = time_ax + remaining_box_width
-				opts.clip = nil
-				ass:rect(time_ax, rect.ay, time_bx, rect.by, {
-					color = bg, opacity = visibility * config.opacity.title, radius = state.radius,
-				})
-				ass:txt(time_ax + padding_half, rect.ay + self.chapter_size / 2, 4, remaining_human, opts)
-
-				-- Click action
-				rect.bx = time_bx
 				cursor:zone('primary_click', rect, function() mp.command('script-binding uosc/chapters') end)
 
 				title_ay = rect.by + self.title_spacing

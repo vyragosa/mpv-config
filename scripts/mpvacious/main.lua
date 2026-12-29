@@ -11,7 +11,13 @@ local function show(status, message, running)
     mp.set_property_native('user-data/mpvacious', {
         status=status, port=options.port, deck=options.deck, busy=not not busy,
     })
-    if message then mp.osd_message(message, running and 1 or 2.5) end
+    if not message then return end
+    local duration = running and 1 or 2.5
+    if mp.get_property_bool('user-data/uosc/profile-feedback') then
+        mp.commandv('script-message-to', 'uosc', 'profile-feedback', message, tostring(duration))
+    else
+        mp.osd_message(message, duration)
+    end
 end
 
 -- No requests, background processes, clipboard watcher or extra bindings on startup.
@@ -29,7 +35,7 @@ end
 
 local function unavailable(err)
     if err == "Ankiconnect isn't running" then
-        return show('offline', 'Нет связи с Anki   ·   Ctrl+F9 открыть')
+        return show('offline', 'Откройте Anki   ·   Ctrl+F9')
     end
     mp.msg.warn('AnkiConnect: ' .. tostring(err))
     show('error', 'Проверьте AnkiConnect и открытую коллекцию')

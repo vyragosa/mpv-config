@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
 ---@alias ElementProps {enabled?: boolean; render_order?: number; ax?: number; ay?: number; bx?: number; by?: number; ignores_curtain?: boolean; anchor_id?: string;}
 
 -- Base class all elements inherit from.
@@ -75,7 +76,7 @@ function Element:update_proximity()
 	if cursor.hidden then
 		self:reset_proximity()
 	else
-		local range = options.proximity_out - options.proximity_in
+		local range = math.max(1, math.min(options.proximity_out, display.height * 0.14) - options.proximity_in)
 		self.proximity_raw = get_point_to_rectangle_proximity(cursor, self)
 		self.proximity = 1 - (clamp(0, self.proximity_raw - options.proximity_in, range) / range)
 	end

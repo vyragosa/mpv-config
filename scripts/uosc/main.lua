@@ -442,11 +442,19 @@ function update_display_dimensions()
 	state.scale = (state.hidpi_scale or 1) * (state.fullormaxed and options.scale_fullscreen or options.scale)
 	local real_width, real_height = mp.get_osd_size()
 	if real_width <= 0 then return end
-	-- Reserve room for the original and translation in short windows.
-	if state.translating then state.scale = math.min(state.scale, math.max(0.8, real_height / 288)) end
+	-- Fit the whole panel to the window, including when word lookup is toggled.
+	state.scale = math.min(state.scale, math.max(0.86, math.min(real_height / 288, real_width / 420)))
 	state.radius = round(options.border_radius * state.scale)
 	display.bx, display.width, display.by, display.height = real_width, real_width, real_height, real_height
 	display.initialized = true
+	-- A second text track normally sits against the top edge. Move the UI,
+	-- leaving both subtitle tracks and their user-defined positions alone.
+	state.secondary_space = 0
+	if mp.get_property_number('secondary-sid', 0) > 0 and mp.get_property_bool('secondary-sub-visibility')
+		and mp.get_property_number('secondary-sub-pos', 0) <= 5 then
+		local size = mp.get_property_number('sub-font-size', 38) * mp.get_property_number('secondary-sub-scale', 1)
+		state.secondary_space = round(real_height * math.min(0.22, 2.35 * size / 720))
+	end
 
 	-- Tell elements about this
 	Elements:trigger('display')
@@ -500,12 +508,12 @@ function update_margins()
 	local timeline, top_bar, controls, volume = Elements.timeline, Elements.top_bar, Elements.controls, Elements.volume
 	-- Reserve space above the panel. Keep captions stationary during word lookup.
 	local offset = 0
-	if state.has_sub and controls and controls.enabled and state.sub_margin and state.sub_alignment == 'bottom'
+	if not Elements.menu and state.has_sub and controls and controls.enabled and state.sub_margin and state.sub_alignment == 'bottom'
 		and (state.translating or controls:get_visibility() > 0.15
 			or (timeline and timeline:get_visibility() > 0.15)) then
-		-- The speed control extends above the buttons. mpv applies sub-scale
-		-- to the margin too, so reserve the same screen space at each scale.
-		local panel_height = math.min(display.height - controls.ay + 14 * state.scale, display.height * 0.45)
+		-- Leave one tooltip row above the buttons, even before the cursor
+		-- reaches a button. Hovering between them must not move the text.
+		local panel_height = math.min(display.height - controls.ay + controls.label_space, display.height * 0.46)
 		local unit = display.height / 720 * math.max(0.1, state.sub_scale or 1)
 		offset = math.max(0, math.ceil(panel_height / unit) - state.sub_margin)
 	end
@@ -514,7 +522,7 @@ function update_margins()
 		mp.set_property_number('sub-margin-y-offset', offset)
 	end
 	-- margins are normalized to window size
-	local left, right, top, bottom = 0, 0, 0, 0
+	local left, right, top, bottom = 0, 0, (state.secondary_space or 0) / display.height, 0
 
 	if causes_margin(controls) then
 		bottom = (display.height - controls.ay) / display.height
@@ -522,7 +530,9 @@ function update_margins()
 		bottom = (display.height - timeline.ay) / display.height
 	end
 
-	if causes_margin(top_bar) then top = top_bar.title_by / display.height end
+	if top_bar and top_bar.enabled and top_bar:get_visibility() > 0 then
+		top = math.max(top_bar.content_ay + top_bar.size, top_bar.title_by) / display.height
+	end
 
 	if causes_margin(volume) then
 		if options.volume == 'left' then
@@ -548,11 +558,12 @@ function update_margins()
 	mp.set_property_native('user-data/osc/margins', {l = left, r = right, t = top, b = bottom})
 
 	if not options.adjust_osd_margins then return end
-	local osd_margin_y, osd_margin_x, osd_factor_x = 0, 0, display.width / display.height * 720
+	local units = mp.get_property_bool('osd-scale-by-window', true) and 720 or display.height
+	local osd_margin_y, osd_margin_x, osd_factor_x = 0, 0, display.width / display.height * units
 	if config.osd_alignment_y == 'bottom' then
-		osd_margin_y = round(bottom * 720)
+		osd_margin_y = round(bottom * units)
 	elseif config.osd_alignment_y == 'top' then
-		osd_margin_y = round(top * 720)
+		osd_margin_y = round(top * units)
 	end
 	if config.osd_alignment_x == 'left' then
 		osd_margin_x = round(left * osd_factor_x)
@@ -717,11 +728,11 @@ end)
 mp.observe_property('border', 'bool', create_state_setter('border'))
 mp.observe_property('sub-margin-y', 'number', create_state_setter('sub_margin', update_margins))
 mp.observe_property('sub-scale', 'number', create_state_setter('sub_scale', update_margins))
+for _, prop in ipairs({'secondary-sid', 'secondary-sub-visibility', 'secondary-sub-pos', 'secondary-sub-scale', 'sub-font-size'}) do
+	mp.observe_property(prop, 'native', update_display_dimensions)
+end
 mp.observe_property('sub-align-y', 'string', create_state_setter('sub_alignment', update_margins))
-mp.observe_property('user-data/native-hover/enabled', 'bool', create_state_setter('translating', function()
-	update_display_dimensions()
-	update_margins()
-end))
+mp.observe_property('user-data/native-hover/enabled', 'bool', create_state_setter('translating', update_margins))
 mp.observe_property('title-bar', 'bool', create_state_setter('title_bar'))
 mp.observe_property('loop-file', 'native', create_state_setter('loop_file'))
 mp.observe_property('ab-loop-a', 'number', create_state_setter('ab_loop_a'))
@@ -828,8 +839,40 @@ bind_command('toggle-ui', function() Elements:toggle({'timeline', 'controls', 'v
 bind_command('flash-ui', function() Elements:flash({'timeline', 'controls', 'volume', 'top_bar'}) end)
 bind_command('flash-timeline', function() Elements:flash({'timeline'}) end)
 bind_command('flash-top-bar', function() Elements:flash({'top_bar'}) end)
-bind_command('flash-volume', function() Elements:flash({'volume'}) end)
-bind_command('flash-speed', function() Elements:flash({'speed'}) end)
+-- When a translation fills the space below a pinned title, reuse the
+-- title for brief feedback instead of covering the text being saved.
+function show_feedback(message, duration)
+	local bar = Elements.top_bar
+	if state.translating and bar and bar.enabled and bar:get_visibility() > 0.5 then
+		if bar.feedback_timer then bar.feedback_timer:kill() end
+		bar.feedback = message
+		bar.feedback_timer = mp.add_timeout(tonumber(duration) or 0.9, function()
+			bar.feedback, bar.feedback_timer = nil, nil
+			request_render()
+		end)
+		request_render()
+	else
+		mp.osd_message(message, tonumber(duration) or 0.9)
+	end
+end
+mp.register_script_message('profile-feedback', show_feedback)
+mp.set_property_bool('user-data/uosc/profile-feedback', true)
+
+bind_command('flash-volume', function()
+	if Elements.volume and Elements.volume.enabled and state.has_audio then
+		Elements:flash({'volume'})
+	else
+		show_feedback(mp.get_property_bool('mute') and 'Звук выключен' or
+			round(mp.get_property_number('volume', 0)) .. '%', options.flash_duration / 1000)
+	end
+end)
+bind_command('flash-speed', function()
+	-- The speed control already shows live changes when the panel is visible.
+	local speed = Elements.speed
+	if not speed or not speed.enabled or speed:get_visibility() <= 0.15 then
+		show_feedback(round(mp.get_property_number('speed', 1) * 100) / 100 .. '×', options.flash_duration / 1000)
+	end
+end)
 bind_command('flash-pause-indicator', function() Elements:flash({'pause_indicator'}) end)
 bind_command('flash-progress', function() Elements:flash({'progress'}) end)
 bind_command('toggle-progress', function() Elements:maybe('timeline', 'toggle_progress') end)
@@ -840,18 +883,33 @@ bind_command('menu-blurred', function() toggle_menu_with_items({mouse_nav = true
 bind_command('bookmark', function() require('lib/bookmarks').add() end)
 mp.register_script_message('bookmark-at', function(...) require('lib/bookmarks').add(...) end)
 bind_command('bookmarks', function() require('lib/bookmarks').open() end)
+mp.register_script_message('timing', function(track, step)
+	if track ~= 'sub' and track ~= 'audio' then return end
+	if step ~= 'reset' and not tonumber(step) then return end
+	local prop = track .. '-delay'
+	local delay = step == 'reset' and 0 or mp.get_property_number(prop, 0) + tonumber(step)
+	mp.set_property_number(prop, delay)
+	local label = track == 'sub' and 'Субтитры' or 'Звук'
+	show_feedback(label .. '  ' .. (math.abs(delay) < 0.0005 and '0' or string.format('%+d', round(delay * 1000))) .. ' мс')
+end)
+bind_command('toggle-subtitles', function()
+	local visible = not mp.get_property_bool('sub-visibility')
+	mp.set_property_bool('sub-visibility', visible)
+	show_feedback(visible and 'Субтитры включены' or 'Субтитры скрыты')
+end)
+
 bind_command('quick-help', function()
 	if Menu:is_open('quick-help') then return Menu:close() end
 	local hover = mp.get_property_native('user-data/native-hover', {})
 	local selected = hover.status == 'translated'
 	local line = hover.mode == 'line' and hover.status ~= 'unavailable'
 	open_command_menu({type = 'quick-help', title = 'Клавиши и мышь', items = {
-		{title = 'Пауза', hint = 'Пробел или щелчок', value = 'cycle pause'},
-		{title = 'Ускорить до 2×', hint = 'Удерживать пробел или ЛКМ', selectable = false},
+		{title = 'Пауза', hint = 'Пробел или ЛКМ', value = 'cycle pause'},
+		{title = 'Ускорить до 2×', hint = 'Зажать пробел или ЛКМ', selectable = false},
 		{title = 'Панель управления', hint = 'Tab', value = 'script-binding uosc/toggle-ui'},
-		{title = 'Во весь экран', hint = 'Двойной щелчок или F11', value = 'cycle fullscreen'},
+		{title = 'Во весь экран', hint = 'F11 или двойной клик', value = 'cycle fullscreen'},
 		{title = 'Громкость', hint = 'Колесо над видео', selectable = false},
-		{title = 'Перемотка', hint = '← и → или колесо над шкалой', selectable = false},
+		{title = 'Перемотка', hint = '← → или колесо на шкале', selectable = false},
 		{title = 'Отменить перемотку', hint = 'Ctrl+Z', value = 'script-binding UndoRedo/undo'},
 		{title = 'Вернуть перемотку', hint = 'Ctrl+Y', value = 'script-binding UndoRedo/redo'},
 		{title = 'Плейлист или папка', hint = 'Ctrl+P', value = 'script-binding uosc/items'},
@@ -951,8 +1009,8 @@ bind_command('chapters', create_self_updating_menu_opener({
 		chapters = normalize_chapters(chapters)
 		for index, chapter in ipairs(chapters) do
 			items[index] = {
-				title = chapter.title or '',
-				hint = format_time(chapter.time, state.duration),
+				title = chapter.is_clock and t('Chapter %s', index) or chapter.title,
+				hint = chapter.is_clock and chapter.title or format_time(chapter.time, math.max(state.duration or 0, 60)),
 				value = index,
 				active = index - 1 == current_chapter,
 			}

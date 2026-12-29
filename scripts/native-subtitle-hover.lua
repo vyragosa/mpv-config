@@ -476,9 +476,14 @@ local function word_at(mouse)
     end
 end
 
+local help_until = 0
 local function select_target(target, keyboard)
     leave_caption()
     if not target then return end
+    if mp.get_time() < help_until then
+        mp.osd_message('', 0)
+        help_until = 0
+    end
     hovered, pinned = target, keyboard
     enable_escape()
     draw_highlight()
@@ -571,7 +576,10 @@ end
 
 mp.register_script_message('native-hover-toggle', function()
     set_enabled(not enabled)
-    mp.osd_message(enabled and 'Наведите на слово   ·   F5 реплика   ·   F8 помощь' or 'Перевод выключен', 1.8)
+    help_until = enabled and mp.get_time() + 1.8 or 0
+    local compact = select(1, mp.get_osd_size()) < 360
+    local hint = compact and 'Навести на слово · F5 реплика · F8 помощь' or 'Наведите на слово   ·   F5 реплика   ·   F8 помощь'
+    mp.osd_message(enabled and hint or 'Перевод выключен', 1.8)
 end)
 mp.register_script_message('native-hover-word', function(direction)
     if not enabled then return mp.osd_message('Сначала включите перевод   ·   Ctrl+I', 2) end

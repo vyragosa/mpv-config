@@ -358,6 +358,170 @@ end)
             time.sleep(0.15)
             self.assertTrue(p.get("pause"))
 
+    def read_ui(self, p):
+        p.command("script-message-to", "uosc", "read-ui")
+        time.sleep(0.04)
+        ui = p.get("user-data/test-ui") or {}
+        return ui, [(float(x), float(y), float(size), text) for x, y, size, text in re.findall(
+            r"\\pos\(([-.\d]+),([-.\d]+)\)[^\n]*?\\fs([\d.]+)[^}]*\}([^{}\n]+)$", ui.get("ass", ""), re.M)]
+
+    def observe_ui(self):
+        # Only the test copy exposes the rendered labels and menu viewport.
+        script = self.config / "scripts/uosc/main.lua"
+        self.addCleanup(script.write_bytes, script.read_bytes())
+        with script.open("a", encoding="utf-8") as f:
+            f.write("""
+mp.register_script_message('read-ui', function()
+    local menu = Elements.menu
+    mp.set_property_native('user-data/test-ui', {
+        ass = osd.data, scale = state.scale,
+        rows = menu and (menu.current.height + menu.item_spacing) / menu.scroll_step,
+        scroll = menu and menu.current.scroll_y / menu.scroll_step,
+    })
+end)
+""")
+
+    def test_compact_controls_keep_play_and_clear_captions(self):
+        self.observe_ui()
+        title = "История одного путешествия через горы и обратно " * 3
+        with player(self.work, self.media, "--geometry=360x203+8000+8000",
+                    "--title=" + title, "--script-opts-append=uosc-scale=1.25") as p:
+            p.seek(3)
+            w, h = (p.get("osd-dimensions")[key] for key in ("w", "h"))
+            p.command("mouse", w // 2, h // 2)
+            p.key("TAB")
+            ui, labels = until(lambda: self.read_ui(p), lambda pair: any(t == "menu" for *_, t in pair[1]))
+            self.assertEqual(sum(t == "play_arrow" for *_, t in labels), 1)
+            self.assertTrue(any("Истори" in t and "…" in t for *_, t in labels))
+            x, y = next((x, y) for x, y, _, t in labels if t == "play_arrow")
+            p.command("mouse", round(x), round(y))
+            _, labels = until(lambda: self.read_ui(p), lambda pair: any(
+                "Воспроизведение" in t or t == "Продолжить" for *_, t in pair[1]))
+            bottom = h - (p.get("sub-margin-y") + p.get("sub-margin-y-offset")) * h / 720
+            for _, y, size, t in labels:
+                if "Воспроизведение" in t or t == "Продолжить":
+                    self.assertGreater(y - size * 0.7, bottom)
+            p.key("Ctrl+i")
+            p.expect("user-data/native-hover/enabled", True)
+            self.assertEqual(self.read_ui(p)[0]["scale"], ui["scale"])
+            p.command("keydown", "MBTN_LEFT")
+            time.sleep(0.08)
+            p.command("keyup", "MBTN_LEFT")
+            p.expect("pause", False)
+
+    def test_compact_menus_fit_rows_actions_and_chapter_times(self):
+        self.observe_ui()
+        clip = self.work / "Меню.mkv"
+        shutil.copyfile(self.media, clip)
+        with player(self.work, clip, "--geometry=480x270+8000+8000") as p:
+            p.seek(3)
+            p.command("set_property", "chapter-list", [
+                {"title": "Начало", "time": 0}, {"title": "00:00:07.050", "time": 7.05}])
+            p.key("F2")
+            _, labels = until(lambda: self.read_ui(p), lambda pair: any(t == "Главы" for *_, t in pair[1]))
+            self.assertEqual(sum(t in ("00:00:07.050", "07", "00:07", "0:07") for *_, t in labels), 1)
+            p.key("ESC")
+            p.key("F8")
+            for _ in range(6):
+                p.key("DOWN")
+            time.sleep(0.2)
+            ui, _ = self.read_ui(p)
+            self.assertGreaterEqual(ui["rows"], 2)
+            self.assertAlmostEqual(ui["rows"], round(ui["rows"]))
+            self.assertAlmostEqual(ui["scroll"], round(ui["scroll"]))
+            p.key("ESC")
+            p.key("F6")
+            p.key("F7")
+            _, labels = until(lambda: self.read_ui(p), lambda pair: any(t == "delete" for *_, t in pair[1]))
+            w = p.get("osd-dimensions")["w"]
+            for x, _, size, t in labels:
+                if t == "delete":
+                    self.assertLess(x + size / 2, w)
+            p.key("ESC")
+
+    def test_bookmark_delete_hint_follows_search_mode(self):
+        self.observe_ui()
+        clip = self.work / "Поиск закладки.mkv"
+        shutil.copyfile(self.media, clip)
+        with player(self.work, clip, "--geometry=360x203+8000+8000") as p:
+            p.seek(3)
+            p.key("F6")
+            p.key("F7")
+            p.menu("bookmarks")
+            p.key("TAB")
+            until(lambda: self.read_ui(p)[0]["ass"], lambda s: "(Del)" in s)
+            p.key("Shift+TAB")
+            for letter in "train":
+                p.key(letter)
+            until(lambda: self.read_ui(p)[0]["ass"], lambda s: "train" in s and "delete" in s)
+            p.key("TAB")
+            until(lambda: self.read_ui(p)[0]["ass"], lambda s: "(Shift+Del)" in s)
+            p.key("Shift+DEL")
+            until(lambda: self.read_ui(p)[0]["ass"], lambda s: "Ничего не найдено" in s)
+
+    def test_menu_search_opens_sections_and_reports_empty_results(self):
+        self.observe_ui()
+        with player(self.work, self.media, "--geometry=360x203+8000+8000") as p:
+            p.key("F1")
+            p.menu("menu")
+            for letter in "субтитры":
+                p.key(letter)
+            until(lambda: self.read_ui(p)[1], lambda labels: any("субтитры" in t for *_, t in labels)
+                  and any(t == "chevron_right" for *_, t in labels))
+            p.key("ENTER")
+            until(lambda: self.read_ui(p)[1], lambda labels: any(t == "Выбрать дорожку" for *_, t in labels))
+            for letter in "zzzqq":
+                p.key(letter)
+            until(lambda: self.read_ui(p)[1], lambda labels: any(t == "Ничего не найдено" for *_, t in labels))
+            p.key("ENTER")
+            p.menu("menu")
+            p.key("ESC")
+            p.key("ESC")
+            p.menu(None)
+
+    def test_dual_subtitles_clear_the_title_and_keep_manual_position(self):
+        self.observe_ui()
+        with player(self.work, self.media, "--geometry=480x270+8000+8000", "--title=Dual test") as p:
+            p.seek(2.5)
+            p.command("set_property", "secondary-sid", 2)
+            p.expect("secondary-sub-text", "The train arrives in the morning.")
+            p.key("TAB")
+            _, labels = until(lambda: self.read_ui(p), lambda pair: any(t == "Dual test" for *_, t in pair[1]))
+            y, size = next((y, size) for x, y, size, text in labels if text == "Dual test")
+            self.assertGreater(y - size / 2, p.get("sub-font-size") * p.get("osd-dimensions")["h"] / 720)
+            p.command("set_property", "secondary-sub-pos", 32)
+            p.key("TAB")
+            p.key("F4")
+            p.menu("sub")
+            p.key("ESC")
+            p.menu(None)
+            self.assertEqual(p.get("secondary-sub-pos"), 32)
+
+    def test_bookmarks_at_the_ends_leave_the_time_labels_clear(self):
+        self.observe_ui()
+        clip = self.work / "Метки у края.mkv"
+        shutil.copyfile(self.media, clip)
+        with player(self.work, clip, "--geometry=480x270+8000+8000") as p:
+            p.command("set_property", "sid", "no")
+            p.expect("sid", False)
+            for position in (1, 49):
+                p.seek(position)
+                p.key("F6")
+                time.sleep(0.12)
+            p.seek(25)
+            w, h = (p.get("osd-dimensions")[key] for key in ("w", "h"))
+            p.command("mouse", w // 2, h - 4)
+            _, labels = until(lambda: self.read_ui(p), lambda pair: any(t == "-25" for *_, t in pair[1]))
+            self.assertFalse(any(t == "bookmark" and y > h * 0.85 for x, y, size, t in labels))
+            for position in (1, 49):
+                p.command("mouse", round(w * position / 50), h - 3)
+                time.sleep(0.18)
+                p.command("keydown", "MBTN_LEFT")
+                time.sleep(0.06)
+                p.command("keyup", "MBTN_LEFT")
+                p.at(position)
+                self.assertTrue(p.get("pause"))
+
     def test_timeline_preview_keeps_one_time_with_the_frame(self):
         # Read the actual ASS labels and decoded image position from the test
         # copies. Production scripts don't need a diagnostics interface.
@@ -570,12 +734,15 @@ end)
             p.key("F6")
             p.key("F7")
             p.menu("bookmarks")
-        with player(self.work, clip) as p:
+        self.observe_ui()
+        with player(self.work, clip, "--geometry=360x203+8000+8000") as p:
             p.seek(22)
             p.key("F7")
             p.menu("bookmarks")
             for letter in text.split()[0][:5].upper():
                 p.key(letter)
+            # The translation must fit below the list even in a small window.
+            until(lambda: self.read_ui(p)[0]["ass"], lambda ass: text.split()[0] in ass)
             p.key("ENTER")
             p.at(2.2)
             self.assertEqual(p.get(state + "request_count"), 0)

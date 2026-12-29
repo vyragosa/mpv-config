@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
 local Element = require('elements/Element')
 local Button = require('elements/Button')
 local CycleButton = require('elements/CycleButton')
@@ -12,7 +13,7 @@ local Speed = require('elements/Speed')
 -- scale - `options.controls_size` scale factor.
 -- ratio - Width/height ratio of a static or dynamic element.
 -- ratio_min Min ratio for 'dynamic' sized element.
----@alias ControlItem {element?: Element; kind: string; sizing: 'space' | 'static' | 'dynamic' | 'gap'; scale: number; ratio?: number; ratio_min?: number; hide: boolean; dispositions?: {[string]: boolean}[]}
+---@alias ControlItem {element?: Element; name: string; kind: string; sizing: 'space' | 'static' | 'dynamic' | 'gap'; scale: number; ratio?: number; ratio_min?: number; hide: boolean; dispositions?: {[string]: boolean}[]}
 
 ---@class Controls : Element
 local Controls = class(Element)
@@ -38,12 +39,12 @@ function Controls:init_options()
 	local shorthands = {
 		['play-pause'] = 'cycle:pause:pause:no/yes=play_arrow?' .. t('Play/Pause'),
 		menu = 'command:menu:script-binding uosc/menu-blurred?' .. t('Menu'),
-		subtitles = 'command:subtitles:script-binding uosc/subtitles#sub>0?' .. t('Subtitles'),
+		subtitles = 'command:subtitles:script-binding uosc/subtitles#sub>1?' .. t('Subtitles'),
 		audio = 'command:graphic_eq:script-binding uosc/audio#audio>1?' .. t('Audio'),
 		['audio-device'] = 'command:speaker:script-binding uosc/audio-device?' .. t('Audio device'),
 		video = 'command:theaters:script-binding uosc/video#video>1?' .. t('Video'),
 		playlist = 'command:list_alt:script-binding uosc/playlist?' .. t('Playlist'),
-		chapters = 'command:bookmark:script-binding uosc/chapters#chapters>0?' .. t('Chapters'),
+		chapters = 'command:bookmark:script-binding uosc/chapters?' .. t('Chapters'),
 		['editions'] = 'command:bookmarks:script-binding uosc/editions#editions>1?' .. t('Editions'),
 		['stream-quality'] = 'command:high_quality:script-binding uosc/stream-quality?' .. t('Stream quality'),
 		['open-file'] = 'command:file_open:script-binding uosc/open-file?' .. t('Open file'),
@@ -123,7 +124,7 @@ function Controls:init_options()
 		end
 
 		-- Create a control element
-		local control = {dispositions = dispositions, kind = kind}
+		local control = {dispositions = dispositions, kind = kind, name = item.config:match('^[^:?]+')}
 
 		if kind == 'space' then
 			control.sizing = 'space'
@@ -194,9 +195,9 @@ function Controls:init_options()
 		elseif kind == 'speed' then
 			if not Elements.speed then
 				local element = Speed:new({anchor_id = 'controls', render_order = self.render_order})
-				local scale = tonumber(params[1]) or 1.3
+				local scale = tonumber(params[1]) or 1
 				table_assign(control, {
-					element = element, sizing = 'dynamic', scale = scale, ratio = 3.5, ratio_min = 2,
+					element = element, sizing = 'dynamic', scale = scale, ratio = 2.1, ratio_min = 1.75,
 				})
 			else
 				msg.error('there can only be 1 speed slider')
@@ -304,13 +305,15 @@ function Controls:update_dimensions()
 	local spacing = round(options.controls_spacing * state.scale)
 	local margin = round(options.controls_margin * state.scale)
 
+	self.label_space = round(26 * state.scale) + 3
+
 	-- Disable when not enough space
 	local available_space = display.height - window_border * 2 - Elements:v('top_bar', 'size', 0)
 		- Elements:v('timeline', 'size', 0)
 	self.enabled = available_space > size + 10
 
 	-- Reset hide/enabled flags
-	for c, control in ipairs(self.layout) do
+	for _, control in ipairs(self.layout) do
 		control.hide = false
 		if control.element then control.element.enabled = self.enabled end
 	end
@@ -346,29 +349,28 @@ function Controls:update_dimensions()
 		end
 	end
 
-	-- Hide & disable elements in the middle until we fit into available width
+	-- Collapse secondary commands first, keeping the transport together.
 	if min_content_width > available_width then
-		local i = math.ceil(#self.layout / 2 + 0.1)
-		for a = 0, #self.layout - 1, 1 do
-			i = i + (a * (a % 2 == 0 and 1 or -1))
-			local control = self.layout[i]
-
-			if control.sizing ~= 'gap' and control.sizing ~= 'space' then
-				control.hide = true
-				if control.element then control.element.enabled = false end
-				if control.sizing == 'static' then
+		local priority = {chapters = 1, items = 2, audio = 3, prev = 4, next = 4,
+			speed = 5, subtitles = 6, fullscreen = 7, menu = 8, ['play-pause'] = 9}
+		for level = 0, 9 do
+			for c, control in ipairs(self.layout) do
+				if control.element and (priority[control.name] or 0) == level then
+					control.hide, control.element.enabled = true, false
 					local width = size * control.scale * control.ratio
-					min_content_width = min_content_width - width - spacing
-					statics_width = statics_width - width - spacing
-				elseif control.sizing == 'dynamic' then
-					statics_width = statics_width - spacing
-					min_content_width = min_content_width - size * control.scale * control.ratio_min - spacing
-					max_dynamics_width = max_dynamics_width - size * control.scale * control.ratio
-					dynamic_units = dynamic_units - control.scale * control.ratio
+					local gap = c ~= #self.layout and spacing or 0
+					if control.sizing == 'dynamic' then
+						statics_width = statics_width - gap
+						min_content_width = min_content_width - size * control.scale * control.ratio_min - gap
+						max_dynamics_width = max_dynamics_width - width
+						dynamic_units = dynamic_units - control.scale * control.ratio
+					else
+						statics_width = statics_width - width - gap
+						min_content_width = min_content_width - width - gap
+					end
 				end
-
-				if min_content_width < available_width then break end
 			end
+			if min_content_width <= available_width then break end
 		end
 	end
 

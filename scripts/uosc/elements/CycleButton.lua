@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
 local Button = require('elements/Button')
 
 ---@alias CycleState {value: any; icon: string; active?: boolean}
@@ -62,6 +63,9 @@ function CycleButton:init(id, props)
 		self.current_state_index = index or 1
 		self.icon = self.states[self.current_state_index].icon
 		self.active = self.states[self.current_state_index].active
+		if self.prop == 'pause' and props.tooltip == t('Play/Pause') then
+			self.tooltip = value == 'yes' and t('Resume') or t('Pause')
+		end
 		request_render()
 	end
 

@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
 -- Modified 2026-12-28 for mpv-config. Local file controls without ziggy.
 --[[ UI specific utilities that might or might not depend on its state or options ]]
 
@@ -733,6 +734,12 @@ function serialize_chapter_ranges(normalized_chapters)
 	return chapters, ranges
 end
 
+local function is_clock(title)
+	local value = title:match('^%s*(.-)%s*$')
+	value = (value:match('^%[(.-)%]$') or value:match('^%((.-)%)$') or value):gsub('[.,]%d+$', '')
+	return value:match('^%d+:[0-5]%d:[0-5]%d$') or value:match('^%d+:[0-5]%d$')
+end
+
 -- Ensures chapters are in chronological order
 function normalize_chapters(chapters)
 	if not chapters then return {} end
@@ -745,6 +752,7 @@ function normalize_chapters(chapters)
 			chapter.title = t('Chapter %s', tonumber(chapter_number))
 		end
 		chapter.title = chapter.title ~= '(unnamed)' and chapter.title ~= '' and chapter.title or t('Chapter %s', index)
+		chapter.is_clock = is_clock(chapter.title) ~= nil
 		chapter.lowercase_title = chapter.title:lower()
 	end
 	return chapters
@@ -778,11 +786,12 @@ function find_active_keybindings(key)
 				or (bind.is_weak == active_map[bind.key].is_weak and bind.priority > active_map[bind.key].priority)
 			)
 		then
-			active_table[#active_table + 1] = bind
 			active_map[bind.key] = bind
 		end
 	end
-	return key and active_map[key] or active_table
+	if key then return active_map[key] end
+	for _, bind in pairs(active_map) do active_table[#active_table + 1] = bind end
+	return active_table
 end
 
 do
@@ -794,6 +803,8 @@ do
 		for _, sub in ipairs(key_subs) do
 			keybind = string.gsub(keybind, sub[1], sub[2])
 		end
+		keybind = keybind:gsub('CTRL%+', 'Ctrl+'):gsub('ALT%+', 'Alt+'):gsub('SHIFT%+', 'Shift+')
+		if keybind:find('Ctrl+', 1, true) then keybind = keybind:gsub('%+(%l)$', function(key) return '+' .. key:upper() end) end
 		return keybind
 	end
 end

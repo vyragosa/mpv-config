@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
 -- Modified 2026-12-28 for mpv-config. Local file controls without ziggy.
 ---@alias OpenCommandMenuOptions {submenu?: string; mouse_nav?: boolean; on_close?: string | string[]}
 ---@param data MenuData
@@ -98,21 +99,21 @@ function create_self_updating_menu_opener(opts)
 			actions[#actions + 1] = {
 				name = 'move_up',
 				icon = 'arrow_upward',
-				label = t('Move up') .. ' (ctrl+up/pgup/home)',
+				label = t('Move up') .. ' (Ctrl+↑)',
 				filter_hidden = true,
 			}
 			actions[#actions + 1] = {
 				name = 'move_down',
 				icon = 'arrow_downward',
-				label = t('Move down') .. ' (ctrl+down/pgdwn/end)',
+				label = t('Move down') .. ' (Ctrl+↓)',
 				filter_hidden = true,
 			}
 		end
 		if opts.on_reload then
-			actions[#actions + 1] = {name = 'reload', icon = 'refresh', label = t('Reload') .. ' (f5)'}
+			actions[#actions + 1] = {name = 'reload', icon = 'refresh', label = t('Reload') .. ' (F5)'}
 		end
 		if opts.on_remove or opts.on_delete then
-			local label = (opts.on_remove and t('Remove') or t('Delete')) .. ' (del)'
+			local label = (opts.on_remove and t('Remove') or t('Delete')) .. ' (Del)'
 			if opts.on_remove and opts.on_delete then
 				label = t('Remove') .. ' (' .. t('%s to delete', 'del, ctrl+del') .. ')'
 			end
@@ -216,8 +217,6 @@ function create_select_tracklist_type_menu_opener(opts)
 			items[#items + 1] = {
 				title = t('Load'),
 				bold = true,
-				italic = true,
-				hint = t('open file'),
 				value = '{load}',
 				actions = opts.download_command
 					and {{name = 'download', icon = 'language', label = t('Search online')}}
@@ -239,13 +238,13 @@ function create_select_tracklist_type_menu_opener(opts)
 
 		if snd then
 			local action = {
-				name = 'as_secondary', icon = snd.icon, label = t('Use as secondary') .. ' (shift+enter/click)',
+				name = 'as_secondary', icon = snd.icon, label = t('Use as secondary') .. ' (Shift+Enter)',
 			}
 			track_actions = {action}
 			table.insert(track_external_actions, action)
 		end
-		table.insert(track_external_actions, {name = 'reload', icon = 'refresh', label = t('Reload') .. ' (f5)'})
-		table.insert(track_external_actions, {name = 'remove', icon = 'delete', label = t('Remove') .. ' (del)'})
+		table.insert(track_external_actions, {name = 'reload', icon = 'refresh', label = t('Reload') .. ' (F5)'})
+		table.insert(track_external_actions, {name = 'remove', icon = 'delete', label = t('Remove') .. ' (Del)'})
 
 		for _, track in ipairs(tracklist) do
 			if track.type == opts.type then
@@ -257,22 +256,24 @@ function create_select_tracklist_type_menu_opener(opts)
 					if #value > 0 then hint_values[#hint_values + 1] = value end
 				end
 
-				if track.lang then h(track.lang) end
+				if track.lang and track.lang ~= 'und' then h(track.lang:upper()) end
 				if track['demux-h'] then
 					h(track['demux-w'] and (track['demux-w'] .. 'x' .. track['demux-h']) or (track['demux-h'] .. 'p'))
 				end
 				if track['demux-fps'] then h(string.format('%.5gfps', track['demux-fps'])) end
-				h(track.codec)
+				local codec = track.codec == 'subrip' and 'SRT' or track.codec
+				if codec then h(codec:upper()) end
 				if track['audio-channels'] then
-					h(track['audio-channels'] == 1
-						and t('%s channel', track['audio-channels'])
-						or t('%s channels', track['audio-channels']))
+					local channels = track['audio-channels']
+					local layout = track['demux-channels']
+					if not layout or layout:find('^unknown') then
+						layout = t(channels == 1 and '%s channel' or '%s channels', channels)
+					end
+					h(layout)
 				end
-				if track['demux-samplerate'] then h(string.format('%.3gkHz', track['demux-samplerate'] / 1000)) end
-				if track.forced then h(t('forced')) end
-				if track.default then h(t('default')) end
+				if track.forced and not (track.title or ''):lower():find('forced', 1, true) then h(t('forced')) end
 				if track.external then
-					local extension = track.title:match('%.([^%.]+)$')
+					local extension = track.title and track.title:match('%.([^%.]+)$')
 					if track.title and escaped_filename and extension then
 						track.title = trim(track.title:gsub(escaped_filename .. '%.?', ''):gsub('%.?([^%.]+)$', ''))
 						if track.title == '' or track.lang and track.title:lower() == track.lang:lower() then
@@ -282,14 +283,19 @@ function create_select_tracklist_type_menu_opener(opts)
 					h(t('external'))
 				end
 
+				local actions = track.external and track_external_actions or track_actions
+				if snd_selected then
+					actions = itable_slice(actions, 1)
+					actions[1] = {name = 'as_secondary', icon = snd.icon, label = t('Hide secondary subtitles') .. ' (Shift+Enter)'}
+				end
 				items[#items + 1] = {
 					title = (track.title and track.title or t('Track %s', track.id)),
-					hint = table.concat(hint_values, ', '),
+					hint = table.concat(hint_values, ' · '),
 					value = track.id,
 					active = track_selected or snd_selected,
 					italic = snd_selected,
 					icon = snd and snd_selected and snd.icon or nil,
-					actions = track.external and track_external_actions or track_actions,
+					actions = actions,
 				}
 
 				if track_selected then
@@ -474,7 +480,7 @@ function open_file_navigation_menu(directory_path, handle_activate, opts)
 	local menu_data = {
 		type = opts.type,
 		title = opts.title or '',
-		footnote = t('%s to go up in tree.', 'alt+up') .. ' ' .. t('Paste path or url to open.'),
+		footnote = t('%s to go up in tree.', 'Alt+↑') .. ' ' .. t('Paste path or url to open.'),
 		items = {},
 		on_paste = 'callback',
 	}
@@ -709,15 +715,23 @@ function get_keybinds_items()
 		function(b) return b.is_menu_item and b.cmd and b.cmd ~= '' and (b.key == '#' or b.key == '_') end
 	)
 	local binds_dump = itable_join(find_active_keybindings(), no_key_menu_binds)
-	local ids = {}
-
-	-- Convert to menu items
-	for _, bind in pairs(binds_dump) do
-		local id = bind.key .. '<>' .. bind.cmd
-		if not ids[id] then
-			ids[id] = true
-			items[#items + 1] = {title = bind.cmd, hint = keybind_to_human(bind.key) or bind.key, value = bind.cmd}
+	-- Multiple keyboard layouts and alternate shortcuts can bind the
+	-- same command. Keep one searchable row and list each distinct key.
+	local by_command = {}
+	for _, bind in ipairs(binds_dump) do
+		local item = by_command[bind.cmd]
+		if not item then
+			item = {title = bind.cmd, value = bind.cmd, keys = {}}
+			by_command[bind.cmd] = item
+			items[#items + 1] = item
 		end
+		local key = keybind_to_human(bind.key)
+		if key ~= '' and not itable_has(item.keys, key) then table.insert(item.keys, key) end
+	end
+	for _, item in ipairs(items) do
+		table.sort(item.keys)
+		item.hint = table.concat(item.keys, ' / ')
+		item.keys = nil
 	end
 
 	-- Sort
@@ -834,11 +848,11 @@ function open_open_file_menu()
 			allowed_types = config.types.media,
 			active_path = active_file,
 			directory_actions = {
-				{name = 'add_to_playlist', icon = 'playlist_add', label = t('Add to playlist') .. ' (shift+enter/click)'},
-				{name = 'force_open', icon = 'play_circle_outline', label = t('Open in mpv') .. ' (ctrl+enter/click)'},
+				{name = 'add_to_playlist', icon = 'playlist_add', label = t('Add to playlist') .. ' (Shift+Enter)'},
+				{name = 'force_open', icon = 'play_circle_outline', label = t('Open in mpv') .. ' (Ctrl+Enter)'},
 			},
 			file_actions = {
-				{name = 'add_to_playlist', icon = 'playlist_add', label = t('Add to playlist') .. ' (shift+enter/click)'},
+				{name = 'add_to_playlist', icon = 'playlist_add', label = t('Add to playlist') .. ' (Shift+Enter)'},
 			},
 			keep_open = true,
 			on_close = function() mp.unregister_event(handle_file_loaded) end,

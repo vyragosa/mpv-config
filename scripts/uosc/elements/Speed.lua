@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
 local Element = require('elements/Element')
 
 ---@alias Dragging { start_time: number; start_x: number; distance: number; speed_distance: number; start_speed: number; }
@@ -12,7 +13,6 @@ function Speed:init(props)
 
 	self.width = 0
 	self.height = 0
-	self.notches = 10
 	self.notch_every = 0.1
 	---@type number
 	self.notch_spacing = nil
@@ -28,8 +28,8 @@ end
 
 function Speed:on_coordinates()
 	self.height, self.width = self.by - self.ay, self.bx - self.ax
-	self.notch_spacing = self.width / (self.notches + 1)
-	self.font_size = round(self.height * 0.48 * options.font_scale)
+	self.notch_spacing = 10 * state.scale
+	self.font_size = round(self.height * 0.52 * options.font_scale)
 end
 function Speed:on_options() self:on_coordinates() end
 
@@ -124,65 +124,13 @@ function Speed:render()
 		color = bg, radius = state.radius, opacity = opacity * config.opacity.speed,
 	})
 
-	-- Coordinates
-	local ax, ay = self.ax, self.ay
-	local bx, by = self.bx, ay + self.height
-	local half_width = (self.width / 2)
-	local half_x = ax + half_width
-
-	-- Notches
-	local speed_at_center = state.speed
-	if self.dragging then
-		speed_at_center = self.dragging.start_speed + self.dragging.speed_distance
-		speed_at_center = clamp(0.01, speed_at_center, 100)
-	end
-	local nearest_notch_speed = round(speed_at_center / self.notch_every) * self.notch_every
-	local nearest_notch_x = half_x + (((nearest_notch_speed - speed_at_center) / self.notch_every) * self.notch_spacing)
-	local guide_size = math.floor(self.height / 7.5)
-	local notch_by = by - guide_size
-	local notch_ay_big = ay + round(self.font_size * 1.1)
-	local notch_ay_medium = notch_ay_big + ((notch_by - notch_ay_big) * 0.2)
-	local notch_ay_small = notch_ay_big + ((notch_by - notch_ay_big) * 0.4)
-	local from_to_index = math.floor(self.notches / 2)
-
-	for i = -from_to_index, from_to_index do
-		local notch_speed = nearest_notch_speed + (i * self.notch_every)
-
-		if notch_speed >= 0 and notch_speed <= 100 then
-			local notch_x = nearest_notch_x + (i * self.notch_spacing)
-			local notch_thickness = 1
-			local notch_ay = notch_ay_small
-			if (notch_speed % (self.notch_every * 10)) < 0.00000001 then
-				notch_ay = notch_ay_big
-				notch_thickness = 1.5
-			elseif (notch_speed % (self.notch_every * 5)) < 0.00000001 then
-				notch_ay = notch_ay_medium
-			end
-
-			ass:rect(notch_x - notch_thickness, notch_ay, notch_x + notch_thickness, notch_by, {
-				color = fg,
-				border = 1,
-				border_color = bg,
-				opacity = math.min(1.2 - (math.abs((notch_x - ax - half_width) / half_width)), 1) * opacity,
-			})
-		end
-	end
-
-	-- Center guide
-	ass:new_event()
-	ass:append('{\\rDefault\\an7\\blur0\\bord1\\shad0\\1c&H' .. fg .. '\\3c&H' .. bg .. '}')
-	ass:opacity(opacity)
-	ass:pos(0, 0)
-	ass:draw_start()
-	ass:move_to(half_x, by - 2 - guide_size)
-	ass:line_to(half_x + guide_size, by - 2)
-	ass:line_to(half_x - guide_size, by - 2)
-	ass:draw_stop()
-
-	-- Speed value
-	local speed_text = (round(state.speed * 100) / 100) .. 'x'
-	ass:txt(half_x, ay + (notch_ay_big - ay) / 2, 5, speed_text, {
-		size = self.font_size,
+	-- Keep the drag and wheel controls without a second ruler above the timeline.
+	local speed_text = (round(state.speed * 100) / 100) .. '×'
+	local size = self.font_size
+	local width = text_width(speed_text, {size = size})
+	if width > self.width - 6 then size = size * (self.width - 6) / width end
+	ass:txt((self.ax + self.bx) / 2, (self.ay + self.by) / 2, 5, speed_text, {
+		size = size,
 		color = bgt,
 		border = options.text_border * state.scale,
 		border_color = bg,

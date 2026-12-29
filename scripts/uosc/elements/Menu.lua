@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
 local Element = require('elements/Element')
 
 ---@alias MenuAction {name: string; icon: string; label?: string; filter_hidden?: boolean;}
@@ -37,6 +38,7 @@ function Menu:open(data, callback, opts)
 		open_menu.is_being_replaced = true
 		open_menu:close(true)
 	end
+	mp.osd_message('', 0) -- Clear the previous command's transient feedback.
 	return Menu:new(data, callback, opts)
 end
 
@@ -312,17 +314,20 @@ function Menu:update_content_dimensions()
 		title_opts.bold, title_opts.italic = true, false
 		local max_width = text_width(menu.title, title_opts) + 2 * self.item_padding
 
-		menu.has_translations = false
+		menu.has_translations, menu.has_actions = false, false
 		-- Estimate width of a widest item
 		for _, item in ipairs(menu.items) do
 			if item.translations then menu.has_translations = true end
+			local actions = item.actions or menu.item_actions
+			if actions and #actions > 0 then menu.has_actions = true end
+			title_opts.bold, title_opts.italic = item.bold, item.italic
 			local icon_width = item.icon and self.font_size or 0
 			item.title_width = text_width(item.title, title_opts)
 			item.hint_width = text_width(item.hint, hint_opts)
 			local spacings_in_item = 1 + (item.title_width > 0 and 1 or 0)
 				+ (item.hint_width > 0 and 1 or 0) + (icon_width > 0 and 1 or 0)
 			local estimated_width = item.title_width + item.hint_width + icon_width
-				+ (self.item_padding * spacings_in_item)
+				+ (self.item_padding * spacings_in_item) + self.gap
 			if estimated_width > max_width then max_width = estimated_width end
 		end
 
@@ -333,39 +338,50 @@ function Menu:update_content_dimensions()
 end
 
 function Menu:update_dimensions()
-	-- Coordinates and sizes are of the scrollable area. Title is rendered
-	-- above it, so we need to account for that in max_height and ay position.
-	-- This is a debt from an era where we had different cursor event handling,
-	-- and dumb titles with no search inputs. It could use a refactor.
-	local margin = round(self.item_height / 2)
-	local external_buttons_reserve = display.width / self.item_height > 14 and self.scroll_step * 6 - margin * 2 or 0
-	local width_available = display.width - margin * 2 - self.padding * 2 - external_buttons_reserve
-	local height_available = display.height - margin * 2 - self.padding * 2
+	-- Measure the header, complete rows and footer together. Leave room for
+	-- two lines of subtitles without moving the menu as individual cues change.
+	local margin = round(self.item_height / 3)
+	local width_available = math.max(1, display.width - 2 * (margin + self.padding))
 	local min_width = math.min(self.min_width, width_available)
+	local caption_space = 0
+	if state.has_sub and state.sub_alignment == 'bottom' and mp.get_property_bool('sub-visibility') then
+		local lines = (display.width < display.height and 5.5 or 2.5) * mp.get_property_number('sub-font-size', 38)
+		caption_space = round(display.height * math.min(0.42, ((state.sub_margin or 0) + lines) * (state.sub_scale or 1) / 720))
+	end
+	local bottom = display.height - math.max(caption_space, margin)
+	local top = math.max(margin, state.secondary_space or 0)
 
 	for _, menu in ipairs(self.all) do
 		local width = math.max(menu.search and menu.search.max_width or 0, menu.max_width)
 		menu.width = round(clamp(min_width, width, width_available))
-		local title_height = (menu.is_root and menu.title or menu.search) and
+		local parent = menu.parent_menu
+		menu.show_back = parent and (display.width - menu.width) / 2 < parent.width + self.padding * 3 + self.gap
+		local title_height = ((menu.is_root or menu.show_back) and menu.title or menu.search) and
 			self.scroll_step + self.separator_size + 1 or 0
-		local footnote_height = self.font_size * 1.5
-		local max_height = height_available - title_height - footnote_height
+		local footer = (menu.footnote or menu.has_actions) and self.font_size * 2 or 0
+		local available = bottom - top - self.padding * 2 - title_height
+		-- A bookmark preview shares the footer with the selected action.
+		-- In a short window keep one complete row and its translation.
 		if self.type == 'bookmarks' and menu.has_translations then
-			max_height = math.min(max_height, math.max(2 * self.scroll_step, max_height - 7 * self.font_size))
+			footer = math.max(footer, math.min(available - self.item_height, self.font_size * 4))
 		end
+		if available < footer + self.item_height then footer = 0 end
+		menu.footer, menu.captions = footer, caption_space
+		local max_height = available - footer
+		menu.empty_search = menu.search and not menu.on_search and menu.search.query ~= '' and #menu.items == 0
+		local rows = math.min(menu.empty_search and 1 or #menu.items, math.max(1, math.floor((max_height + self.item_spacing) / self.scroll_step)))
+		menu.height = math.max(0, rows * self.scroll_step - self.item_spacing)
+		local first = top + self.padding + title_height
+		local last = math.max(first, bottom - self.padding - menu.height - footer)
+		menu.top = round(clamp(first, (display.height - menu.height + title_height - footer) / 2, last))
 		local content_height = self.scroll_step * #menu.items
-		menu.height = math.min(content_height - self.item_spacing, max_height)
-		menu.top = clamp(
-			title_height + margin + self.padding,
-			menu.search and math.min(menu.search.min_top, menu.search.source.top) or height_available,
-			round((height_available - menu.height + title_height) / 2)
-		)
 		if menu.search then
+			menu.top = math.max(first, math.min(menu.top, menu.search.min_top))
 			menu.search.min_top = math.min(menu.search.min_top, menu.top)
 			menu.search.max_width = math.max(menu.search.max_width, menu.width)
 		end
 		menu.scroll_height = math.max(content_height - menu.height - self.item_spacing, 0)
-		self:set_scroll_to(menu.scroll_y, menu.id) -- clamps scroll_y to scroll limits
+		self:set_scroll_to(round((menu.scroll_y or 0) / self.scroll_step) * self.scroll_step, menu.id)
 	end
 
 	self:update_coordinates()
@@ -475,7 +491,8 @@ function Menu:scroll_to_index(index, menu_id, immediate)
 	local menu = self:get_menu(menu_id)
 	if not menu then return end
 	if (index and index >= 1 and index <= #menu.items) then
-		local position = round((self.scroll_step * (index - 1)) - ((menu.height - self.scroll_step) / 2))
+		local preceding = math.floor(menu.height / (2 * self.scroll_step))
+		local position = self.scroll_step * (index - 1 - preceding)
 		if immediate then
 			self:set_scroll_to(position, menu_id)
 		else
@@ -691,7 +708,7 @@ function Menu:move_selected_item_by(delta)
 	end
 end
 
-function Menu:on_display() self:update_dimensions() end
+function Menu:on_display() self:update_content_dimensions() end
 function Menu:on_prop_fullormaxed() self:update_content_dimensions() end
 function Menu:on_options() self:update_content_dimensions() end
 
@@ -873,13 +890,13 @@ function search_items(items, query, recursive, prefix)
 		local matched_title = item.title
 		local prefixed_title = prefix and prefix .. ' / ' .. (item.title or '') or item.title
 
-		if item.selectable ~= false and not (item.items and recursive) and not seen[item] then
+		if item.selectable ~= false and not seen[item] then
 			local bold = item.bold or options.font_bold
 			local font_color = item.active and fgt or bgt
 			local ass_safe_title = highlight_match(matched_title, positions, font_color, bold) or nil
 			local new_item = table_assign({}, item)
 			new_item.title = prefixed_title
-			new_item.ass_safe_title = prefix and prefix .. ' / ' .. (ass_safe_title or '') or ass_safe_title
+			new_item.ass_safe_title = prefix and ass_escape(prefix) .. ' / ' .. (ass_safe_title or ass_escape(item.title)) or ass_safe_title
 			new_item.score = score
 			result[#result + 1] = new_item
 			seen[item] = true
@@ -893,7 +910,7 @@ function search_items(items, query, recursive, prefix)
 		local font_color = item.active and fgt or bgt
 		local ass_safe_title = nil
 		local prefixed_title = prefix and prefix .. ' / ' .. (item.title or '') or item.title
-		if item.selectable ~= false and not (item.items and recursive) and not seen[item] then
+		if item.selectable ~= false and not seen[item] then
 			local score = 0
 			local match = false
 
@@ -931,7 +948,7 @@ function search_items(items, query, recursive, prefix)
 			if match then
 				local new_item = table_assign({}, item)
 				new_item.title = prefixed_title
-				new_item.ass_safe_title = prefix and prefix .. ' / ' .. (ass_safe_title or '') or ass_safe_title
+				new_item.ass_safe_title = prefix and ass_escape(prefix) .. ' / ' .. (ass_safe_title or ass_escape(item.title)) or ass_safe_title
 				new_item.score = score
 				result[#result + 1] = new_item
 			end
@@ -1398,7 +1415,7 @@ function Menu:render()
 			by = menu.top + menu.height,
 		}
 		-- local ax, ay, bx, by = x + self.padding, menu.top, x + menu.width + self.padding, menu.top + menu.height
-		local draw_title = menu.is_root and menu.title or menu.search
+		local draw_title = (menu.is_root or menu.show_back) and menu.title or menu.search
 		local scroll_clip = '\\clip(0,' .. content_rect.ay .. ',' .. display.width .. ',' .. content_rect.by .. ')'
 		local start_index = math.floor(menu.scroll_y / self.scroll_step) + 1
 		local end_index = math.ceil((menu.scroll_y + menu.height) / self.scroll_step)
@@ -1421,10 +1438,15 @@ function Menu:render()
 			cursor:zone('primary_down', bg_rect, self:create_action(function() self:slide_in_menu(menu.id, x) end))
 		end
 
+		if menu.empty_search then
+			ass:txt((content_rect.ax + content_rect.bx) / 2, content_rect.ay + self.item_height / 2,
+				5, ass_escape(t('No results')), {size = self.font_size, color = fg, opacity = menu_opacity * 0.75})
+		end
+
 		-- Scrollbar
 		if menu.scroll_height > 0 then
 			local groove_height = menu.height - 2
-			local thumb_height = math.max((menu.height / (menu.scroll_height + menu.height)) * groove_height, 40)
+			local thumb_height = clamp(self.gap * 3, menu.height / (menu.scroll_height + menu.height) * groove_height, groove_height)
 			local thumb_y = content_rect.ay + 1 + ((menu.scroll_y / menu.scroll_height) * (groove_height - thumb_height))
 			local sax = content_rect.bx - round(self.scrollbar_size / 2)
 			local sbx = sax + self.scrollbar_size
@@ -1434,7 +1456,8 @@ function Menu:render()
 		-- Draw submenu if selected
 		local submenu_rect, current_item = nil, is_current and menu.selected_index and menu.items[menu.selected_index]
 		local submenu_is_hovered = false
-		if current_item and current_item.items then
+		if current_item and current_item.items and not current_item.show_back and
+			bg_rect.bx + self.gap + current_item.width + self.padding * 2 <= display.width then
 			submenu_rect = draw_menu(current_item --[[@as MenuStack]], bg_rect.bx + self.gap, 1)
 			cursor:zone('primary_down', submenu_rect, self:create_action(function(shortcut)
 				self:activate_selected_item(shortcut, true)
@@ -1525,7 +1548,7 @@ function Menu:render()
 				actions_rect = {
 					ay = item_ay + margin,
 					by = item_by - margin,
-					is_outside = place == 'outside' and display.width - bg_rect.bx + margin * 2 > rect_width,
+					is_outside = place == 'outside' and bg_rect.bx + rect_width + margin * 2 <= display.width,
 				}
 				actions_rect.bx = actions_rect.is_outside and bg_rect.bx + margin + rect_width or
 					content_rect.bx - margin
@@ -1577,7 +1600,10 @@ function Menu:render()
 					end
 				end
 
-				title_clip_bx = actions_rect.ax - self.gap * 2
+				if not actions_rect.is_outside then
+					content_bx = math.min(content_bx, actions_rect.ax - self.gap * 2)
+					title_clip_bx = content_bx
+				end
 			end
 
 			-- Selected item indicator line
@@ -1592,20 +1618,19 @@ function Menu:render()
 			end
 
 			-- Icon
-			if item.icon then
-				if not actions_rect or actions_rect.is_outside then
-					local x = (not item.title and not item.hint and item.align == 'center')
-						and bg_rect.ax + (bg_rect.bx - bg_rect.ax) / 2
-						or content_bx - (icon_size / 2)
-					if item.icon == 'spinner' then
-						ass:spinner(x, item_center_y, icon_size * 1.5, {
-							color = font_color, opacity = menu_opacity * 0.8, clip = item_clip,
-						})
-					else
-						ass:icon(x, item_center_y, icon_size * 1.5, item.icon, {
-							color = font_color, opacity = menu_opacity, clip = item_clip,
-						})
-					end
+			local same_icon = item.icon and actions_rect and itable_find(actions, function(a) return a.icon == item.icon end)
+			if item.icon and not same_icon and (not actions_rect or actions_rect.is_outside) then
+				local x = (not item.title and not item.hint and item.align == 'center')
+					and bg_rect.ax + (bg_rect.bx - bg_rect.ax) / 2
+					or content_bx - (icon_size / 2)
+				if item.icon == 'spinner' then
+					ass:spinner(x, item_center_y, icon_size * 1.5, {
+						color = font_color, opacity = menu_opacity * 0.8, clip = item_clip,
+					})
+				else
+					ass:icon(x, item_center_y, icon_size * 1.5, item.icon, {
+						color = font_color, opacity = menu_opacity, clip = item_clip,
+					})
 				end
 				content_bx = content_bx - icon_size - self.item_padding
 				title_clip_bx = math.min(content_bx, title_clip_bx)
@@ -1615,40 +1640,45 @@ function Menu:render()
 			if item.hint_width > 0 then
 				-- controls title & hint clipping proportional to the ratio of their widths
 				-- both title and hint get at least 50% of the width, unless they are smaller then that
-				local width = content_bx - content_ax - self.item_padding
+				local width = math.max(0, content_bx - content_ax - self.item_padding)
 				local title_min = math.min(item.title_width, width * 0.5)
 				local hint_min = math.min(item.hint_width, width * 0.5)
 				local title_ratio = item.title_width / (item.title_width + item.hint_width)
 				title_clip_bx = math.min(
 					title_clip_bx,
-					round(content_ax + clamp(title_min, width * title_ratio, width - hint_min))
+					math.floor(content_ax + clamp(title_min, width * title_ratio, width - hint_min))
 				)
 			end
 
 			-- Hint
 			if item.hint then
-				item.ass_safe_hint = item.ass_safe_hint or ass_escape(item.hint)
+				local hint_width = hint_clip_bx - title_clip_bx - self.item_padding
+				local hint = fit_text(item.hint, hint_width, {size = self.font_size_hint})
+				local safe_hint = hint == item.hint and item.ass_safe_hint or ass_escape(hint)
 				local clip = '\\clip(' .. title_clip_bx + self.item_padding .. ','
 					.. math.max(item_ay, content_rect.ay) .. ',' .. hint_clip_bx .. ','
 					.. math.min(item_by, content_rect.by) .. ')'
-				ass:txt(content_bx, item_center_y, 6, item.ass_safe_hint, {
+				ass:txt(content_bx, item_center_y, 6, safe_hint, {
 					size = self.font_size_hint,
 					color = font_color,
 					wrap = 2,
-					opacity = 0.5 * menu_opacity,
+					opacity = 0.7 * menu_opacity,
 					clip = clip,
 				})
 			end
 
 			-- Title
 			if item.title then
-				item.ass_safe_title = item.ass_safe_title or ass_escape(item.title)
+				local label = fit_text(item.title, title_clip_bx - content_ax, {
+					size = self.font_size, bold = item.bold, italic = item.italic,
+				})
+				local safe_title = label == item.title and item.ass_safe_title or ass_escape(label)
 				local clip = '\\clip(' .. content_rect.ax .. ',' .. math.max(item_ay, content_rect.ay) .. ','
 					.. title_clip_bx .. ',' .. math.min(item_by, content_rect.by) .. ')'
 				local title_x, align = content_ax, 4
-				if self.type == 'bookmarks' and is_current and is_selected and item.translations then
-					local space = display.height - bg_rect.by - self.font_size * 2
-					if space >= self.font_size * 2 then
+				if self.type == 'bookmarks' and is_current and is_selected and item.translations and not selected_action then
+					local space = display.height - bg_rect.by - self.gap * 2 - (menu.captions or 0)
+					if space >= self.font_size * 1.5 then
 						local text, opts = require('lib/bookmarks').preview(item.translations, self.font_size, self.gap, space)
 						opts.align = 2
 						ass:tooltip(bg_rect, text, opts)
@@ -1659,7 +1689,7 @@ function Menu:render()
 				elseif item.align == 'center' then
 					title_x, align = content_ax + (title_clip_bx - content_ax) / 2, 5
 				end
-				ass:txt(title_x, item_center_y, align, item.ass_safe_title, {
+				ass:txt(title_x, item_center_y, align, safe_title, {
 					size = self.font_size,
 					color = font_color,
 					italic = item.italic,
@@ -1672,7 +1702,7 @@ function Menu:render()
 		end
 
 		-- Footnote / Selected action label
-		if is_current and (menu.footnote or selected_action) then
+		if is_current and menu.footer > 0 and (menu.footnote or selected_action) then
 			local height_half = self.font_size
 			local icon_x, icon_y = content_rect.ax + self.font_size / 2, bg_rect.by + height_half
 			local is_icon_hovered = false
@@ -1689,6 +1719,9 @@ function Menu:render()
 				color = fg, border = state.scale, border_color = bg, opacity = opacity,
 			})
 			if text then
+				-- During search Del edits the query and Shift+Del invokes the action.
+				if menu.search and selected_action then text = text:gsub('%(Del%)$', '(Shift+Del)') end
+				text = fit_text(text, display.width - icon_x - self.font_size, {size = self.font_size, italic = true})
 				ass:txt(icon_x + self.font_size * 0.75, icon_y - self.font_size * 0.5, 7, ass_escape(text), {
 					size = self.font_size,
 					color = fg,
@@ -1712,8 +1745,9 @@ function Menu:render()
 			-- Centers
 			rect.cx, rect.cy = round(rect.ax + (rect.bx - rect.ax) / 2), round(rect.ay + (rect.by - rect.ay) / 2)
 
-			if menu.title and not menu.ass_safe_title then
-				menu.ass_safe_title = ass_escape(menu.title)
+			if menu.title then
+				local width = menu.width - (menu.show_back and self.item_height * 2 or self.item_padding * 2)
+				menu.ass_safe_title = ass_escape(fit_text(menu.title, width, {size = self.font_size, bold = true}))
 			end
 
 			-- Separator
@@ -1755,7 +1789,7 @@ function Menu:render()
 
 				-- Query/Placeholder
 				local cursor_height_half, cursor_thickness = round(self.font_size * 0.6), round(self.font_size / 12)
-				local cursor_ax = rect.bx + 1
+				local cursor_ax = rect.bx - self.gap
 				if menu.search.query ~= '' then
 					local opts = {
 						size = self.font_size,
@@ -1776,12 +1810,12 @@ function Menu:render()
 					local placeholder = (menu.search_style == 'palette' and menu.ass_safe_title)
 						and menu.ass_safe_title
 						or (requires_submit and t('type & ctrl+enter to search') or t('type to search'))
-					ass:txt(rect.bx, rect.cy, 6, placeholder, {
+					ass:txt(rect.bx - self.gap * 2, rect.cy, 6, placeholder, {
 						size = self.font_size,
 						italic = true,
 						color = bgt,
 						wrap = 2,
-						opacity = menu_opacity * 0.4,
+						opacity = menu_opacity * 0.65,
 						clip = '\\clip(' .. rect.ax .. ',' .. rect.ay .. ',' .. rect.bx .. ',' .. rect.by .. ')',
 					})
 				end
@@ -1805,6 +1839,10 @@ function Menu:render()
 					clip = '\\clip(' .. cursor_ax .. ',' .. rect.ay .. ',' .. cursor_bx .. ',' .. rect.by .. ')',
 				})
 			else
+				if menu.show_back and is_current then
+					ass:icon(rect.ax + self.item_height / 2, rect.cy, self.font_size, 'arrow_back_ios', {color = fg})
+					cursor:zone('primary_click', rect, self:create_action(function() self:back() end))
+				end
 				ass:txt(rect.cx, rect.cy, 5, menu.ass_safe_title, {
 					size = self.font_size,
 					bold = true,
@@ -1833,6 +1871,7 @@ function Menu:render()
 
 	while parent_menu do
 		parent_offset_x = parent_offset_x - parent_menu.width - self.padding * 2 - self.gap
+		if parent_offset_x < 0 then break end
 		draw_menu(parent_menu, parent_offset_x, parent_horizontal_index)
 		parent_horizontal_index = parent_horizontal_index - 1
 		parent_menu = parent_menu.parent_menu

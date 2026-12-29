@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
 -- https://en.wikipedia.org/wiki/Unicode_block
 ---@alias CodePointRange {[1]: integer; [2]: integer}
 
@@ -445,6 +446,21 @@ do
 			return width * opts.size
 		end
 	end
+end
+
+-- Shorten raw labels, before escaping ASS. Keep the original for search and actions.
+function fit_text(text, width, opts)
+	if not text or text_width(text, opts) <= width + 0.5 then return text end
+	text = tostring(text)
+	local ellipsis = '…'
+	if text_width(ellipsis, opts) > width then return '' end
+	local lo, hi = 0, utf8_length(text)
+	while lo < hi do
+		local mid = math.ceil((lo + hi) / 2)
+		local prefix = text:sub(1, utf8_charpos_to_bytepos(text, mid + 1) - 1)
+		if text_width(prefix .. ellipsis, opts) <= width then lo = mid else hi = mid - 1 end
+	end
+	return text:sub(1, utf8_charpos_to_bytepos(text, lo + 1) - 1):gsub('%s+$', '') .. ellipsis
 end
 
 do

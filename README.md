@@ -12,8 +12,7 @@ subtitle translation on hover, searchable bookmarks and Anki flashcards.
   </picture>
 </p>
 
-Hover over the timeline to preview a scene. Click to jump there, then press
-**Ctrl+Z** to go back. [View the player screenshot](docs/player.jpg)
+Hover to preview a scene. Click to seek, then press **Ctrl+Z** to go back. [Player screenshot](docs/player.jpg)
 
 ## Standalone plugins
 

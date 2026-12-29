@@ -1,11 +1,19 @@
 # mpv for Windows
 
 A lightweight profile for [mpv](https://mpv.io/installation/) with **Russian menus**,
-subtitle translation, searchable bookmarks and Anki flashcards. Open a video in
-File Explorer. Move the pointer to the bottom edge for the timeline and playback
-controls. **Right-click** or press **F1**, then type to find a section or command.
+subtitle translation on hover, searchable bookmarks and Anki flashcards.
 
 [Install the profile](#installation-and-restore) · [Controls](#controls) · [Subtitle translation](#subtitle-translation) · [Anki](#anki-flashcards) · [Updates](#automatic-updates)
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/player.jpg">
+    <img src="docs/seek.gif" width="800" alt="mpv shows the playback controls, previews a lakeside scene on the timeline and returns to the train with Ctrl+Z.">
+  </picture>
+</p>
+
+Hover over the timeline to preview a scene. Click to jump there, then press
+**Ctrl+Z** to go back. [View the player screenshot](docs/player.jpg)
 
 ## Standalone plugins
 
@@ -23,6 +31,10 @@ The original code in these three plugins uses the MIT license. Changes to uosc
 retain the [LGPL 2.1](licenses/uosc-LGPL-2.1.txt). See [upstream software and licenses](UPSTREAM.md).
 
 ## Controls
+
+Open a video in File Explorer. Move the pointer to the bottom edge for the
+timeline and playback controls. **Right-click** or press **F1**, then type
+to find a section or command.
 
 | Key or gesture | Action |
 |---|---|
@@ -105,6 +117,10 @@ from the default Windows user installation. Select the Anki profile you want.
 1. Enable translation with **Ctrl+I**. Pause with Space if you want to.
 2. Hover over a word, select it with **Ctrl+F5** or press **F5** for the full line.
 3. Once the translation appears, press **F9** once. You can keep watching.
+
+<p align="center">
+  <img src="docs/anki.jpg" width="600" alt="Back of an Anki card for dawn, with the word highlighted in the sentence, an audio button, the Russian translation, the frame and the timestamp 00:00:46.">
+</p>
 
 A word card shows the word and highlights its occurrence in the sentence.
 A sentence card shows the original line once. Audio plays on the front.

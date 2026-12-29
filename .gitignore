@@ -4,6 +4,10 @@
 !.gitattributes
 !AGENTS.md
 !README.md
+!docs/
+!docs/seek.gif
+!docs/player.jpg
+!docs/anki.jpg
 !RESEARCH.md
 !UPSTREAM.md
 !managed-files.json

@@ -12,3 +12,5 @@ scripts/**/LICENSE text eol=lf
 *.bat text eol=crlf
 *.otf binary
 *.ttf binary
+docs/*.gif binary
+docs/*.jpg binary

@@ -1,231 +1,245 @@
-# mpv для Windows
+# mpv for Windows
 
-Готовый профиль для обычного [mpv](https://mpv.io/installation/) с русским меню.
-Откройте видео в Проводнике. Подведите мышь к нижнему краю для доступа к шкале и кнопкам.
-**Правая кнопка мыши** или **F1** открывает меню. Начните печатать, чтобы найти команду.
+A lightweight profile for [mpv](https://mpv.io/installation/) with **Russian menus**,
+subtitle translation, searchable bookmarks and Anki flashcards. Open a video in
+File Explorer. Move the pointer to the bottom edge for the timeline and playback
+controls. **Right-click** or press **F1**, then type to find a section or command.
 
-## Отдельные плагины
+[Install the profile](#installation-and-restore) · [Controls](#controls) · [Subtitle translation](#subtitle-translation) · [Anki](#anki-flashcards) · [Updates](#automatic-updates)
 
-Для своего профиля mpv можно скачать каждый плагин отдельно. В готовом профиле
-перевод и закладки уже работают, а автообновление подключается при установке с `-PlayerDir`.
+## Standalone plugins
 
-| Плагин и инструкция | Что делает | Скачать |
+If you already have an mpv configuration, you can install these plugins individually.
+The full profile includes translation and bookmarks. Pass `-PlayerDir` during
+installation to enable player updates.
+
+| Plugin | What it does | Download |
 |---|---|---|
-| [Native Subtitle Hover](https://github.com/vyragosa/mpv-native-subtitle-hover) | Переводит слово по наведению и реплику по F5. Нужны текстовые субтитры и curl. | [ZIP](https://github.com/vyragosa/mpv-native-subtitle-hover/releases/latest/download/mpv-native-subtitle-hover.zip) |
-| [uosc Bookmarks](https://github.com/vyragosa/mpv-uosc-bookmarks) | Сохраняет моменты, реплики и переводы по F6. Поиск по F7. Для отдельной установки нужен uosc 5.13.0. | [ZIP](https://github.com/vyragosa/mpv-uosc-bookmarks/releases/latest/download/mpv-uosc-bookmarks.zip) |
-| [Update on Exit](https://github.com/vyragosa/mpv-update-on-exit) | Раз в неделю при выходе обновляет mpv и FFmpeg для Windows x64. | [ZIP](https://github.com/vyragosa/mpv-update-on-exit/releases/latest/download/mpv-update-on-exit.zip) |
+| [Native Subtitle Hover](https://github.com/vyragosa/mpv-native-subtitle-hover) | Translate a word on hover or a line with F5. Requires text subtitles and curl. | [ZIP](https://github.com/vyragosa/mpv-native-subtitle-hover/releases/latest/download/mpv-native-subtitle-hover.zip) |
+| [uosc Bookmarks](https://github.com/vyragosa/mpv-uosc-bookmarks) | Save moments, lines and translations with F6. Search with F7. The standalone plugin requires uosc 5.13.0. | [ZIP](https://github.com/vyragosa/mpv-uosc-bookmarks/releases/latest/download/mpv-uosc-bookmarks.zip) |
+| [Update on Exit](https://github.com/vyragosa/mpv-update-on-exit) | Check for mpv and FFmpeg updates once a week when you exit the player on Windows x64. | [ZIP](https://github.com/vyragosa/mpv-update-on-exit/releases/latest/download/mpv-update-on-exit.zip) |
 
-Авторский код этих трёх плагинов опубликован под MIT. Изменения в меню и шкале
-uosc сохраняют [LGPL 2.1](licenses/uosc-LGPL-2.1.txt). Подробнее о [сторонних компонентах и их лицензиях](UPSTREAM.md).
+The original code in these three plugins uses the MIT license. Changes to uosc
+retain the [LGPL 2.1](licenses/uosc-LGPL-2.1.txt). See [upstream software and licenses](UPSTREAM.md).
 
-## Управление
+## Controls
 
-| Действие | Мышь и клавиши |
+| Key or gesture | Action |
 |---|---|
-| Пауза | Пробел или один щелчок по видео |
-| Временно включить 2× | Удерживать Пробел или левую кнопку на видео 0,5 с. Отпустить для возврата к прежней скорости |
-| Полный экран | Двойной щелчок, F11 или F |
-| Закрепить или скрыть элементы управления | Tab |
-| Открыть файл или прямую ссылку из буфера | Ctrl+O открывает папку, Ctrl+V открывает содержимое буфера |
-| Плейлист или файлы в папке | Ctrl+P. В списке файлов Shift+Enter добавляет выделенный файл в очередь |
-| Предыдущий или следующий файл | Боковые кнопки мыши или `<` и `>` |
-| Главы, звук, субтитры | F2, F3, F4 соответственно |
-| Перевод слов по наведению | Ctrl+I или Ctrl+Ш |
-| Перевести текущую реплику целиком | F5 при включённом переводе. Повторное нажатие скрывает перевод |
-| Следующее или предыдущее слово | Ctrl+F5 или Ctrl+Shift+F5 при включённом переводе |
-| Закрыть подсказку перевода | Esc |
-| Сохранить момент, реплику или видимый перевод | F6 |
-| Открыть закладки текущего файла | F7. Enter переходит к метке, Delete удаляет её |
-| Добавить видимый перевод в Anki | F9 |
-| Открыть колоду mpv или запустить Anki | Ctrl+F9 |
-| Перемотка на 5 с или примерно на 30 с | ← и →, с Shift для длинного шага |
-| Отмена и повтор перемотки | Ctrl+Z и Ctrl+Y. Ctrl+Alt+Z переключает между ними |
-| Громкость и отключение звука | Колесо над видео, средняя кнопка или M для отключения |
-| Предпросмотр и перемотка | Наведение на шкалу и колесо над ней |
-| Изменить скорость и вернуть 1× | `[` и `]`, затем Backspace для сброса |
-| Повтор отрезка | L для начала, конца и сброса |
-| Снимок с субтитрами или без них | S без Shift или Shift+S соответственно |
-| Показать файл в Проводнике или скопировать путь | Ctrl+E или Ctrl+C |
-| Памятка по управлению | F8. Внизу списка доступны все команды mpv |
+| Space or a click on the video | Pause or resume. |
+| Hold Space or the left mouse button for 0.5 s | Play at 2× until you release it, then return to your previous speed. |
+| Double-click, F11 or F | Toggle full screen. |
+| Tab | Pin or hide the controls. |
+| Ctrl+O / Ctrl+V | Browse files or open a file or direct URL from the clipboard. |
+| Ctrl+P | Show the playlist or current folder. In the file browser, Shift+Enter adds a file to the queue. |
+| Mouse side buttons or `<` / `>` | Open the previous or next file. |
+| F2 / F3 / F4 | Choose a chapter, audio track or subtitle track. |
+| Ctrl+I | Toggle word translation. |
+| F5 | Translate the current line when translation is enabled. Press again to dismiss. |
+| Ctrl+F5 / Ctrl+Shift+F5 | Select the next or previous word when translation is enabled. |
+| Esc | Dismiss the translation. |
+| F6 | Save a timestamp, subtitle or visible translation. |
+| F7 | Open bookmarks for the current file. Enter jumps to a bookmark and Delete removes it. |
+| F9 / Ctrl+F9 | Send the visible translation to Anki or open the mpv deck. |
+| ← / → | Seek by 5 seconds. Hold Shift for a jump of about 30 seconds. |
+| Ctrl+Z / Ctrl+Y | Undo or redo a seek. Ctrl+Alt+Z toggles between the two. |
+| Wheel over the video | Adjust volume. Middle-click or press M to mute. |
+| Hover or scroll over the timeline | Preview a position or seek. |
+| `[` / `]` | Change playback speed. Backspace resets it to 1×. |
+| L | Mark the start and end of a loop, then press again to clear it. |
+| S / Shift+S | Save a screenshot with or without subtitles. |
+| Ctrl+E / Ctrl+C | Show the file in File Explorer or copy its path. |
+| F8 | Show shortcut help. The last item opens all mpv commands. |
 
-Основные сочетания продублированы для русской раскладки в [input.conf](input.conf).
-При открытии одного файла переход вперёд или назад выбирает файл того же типа в папке.
-Если есть плейлист, он приоритетнее. Соседние файлы сами не запускаются.
+[input.conf](input.conf) also maps common shortcuts to the Russian keyboard layout.
+Previous and next follow the playlist when one is open. Otherwise they move
+between files of the same type in the current folder. Nearby files only play
+when you choose them.
 
-При наведении на шкалу под миниатюрой видно время перехода. Кадр и время
-поднимаются вместе, если могут закрыть реплику или перевод. В тесном окне
-остаётся время. Если название главы само состоит из таймкода, в подсказке
-его нет. Полный список глав открывается по **F2**.
+In a narrow window, the play button stays available as secondary controls
+move out of view. Use **F1** to reach those commands. Drag or scroll over
+the speed value to adjust it. Right-click the value to reset it.
 
-## Перевод по наведению
+The seek time sits directly under the thumbnail. Both move up to avoid covering
+subtitles or a translation. If there is too little room for the thumbnail, you
+can still see the time. The preview omits timestamps used as chapter names.
+Press **F2** for the full chapter list.
 
-Нажмите **Ctrl+I** или **Ctrl+Ш** и наведите курсор на слово. Через 180 мс
-плеер запросит перевод на русский. Если ответ задержится, появится «⋯».
-Над субтитрами видны только перевод и другие значения слова. Список клавиш
-открывается по **F8**.
-Пауза остаётся под вашим управлением. Если под неподвижным курсором сменилась
-реплика, новое слово не отправляется на перевод.
+## Subtitle translation
 
-- **Ctrl+F5** и **Ctrl+Shift+F5** позволяют выбирать слова без мыши.
-  **Esc** закрывает подсказку. При открытии меню она прячется, сохраняя
-  выбор до смены реплики или дорожки.
-- **F5** переводит всю видимую реплику. Пока подсказка открыта, движение
-  мыши не переключает её на отдельные слова. Нажмите F5 ещё раз, чтобы
-  скрыть перевод, или дождитесь смены реплики. При ошибке F5 повторяет запрос.
-- **F6** при открытой подсказке сохраняет перевод в закладке. К одной метке
-  можно добавить несколько слов и перевод всей фразы. В **F7** выберите
-  реплику, чтобы увидеть переводы под списком. Поиск по оригиналу и переводу
-  работает без интернета даже после перезапуска и не зависит от регистра
-  русских и английских букв.
-- **Ctrl+I** выключает перевод и отменяет текущий запрос. При запуске режим
-  выключен. В [настройках плагина](script-opts/native-subtitle-hover.conf)
-  можно изменить язык перевода, задержку и цвет подсветки. Чтобы показывать
-  клавиши рядом с переводом, укажите `show_shortcuts=yes`.
+Press **Ctrl+I** and hover over a word for 180 ms. A **⋯** appears if the
+request takes a moment. The translation and alternate meanings appear above
+the subtitles. Press **F8** for shortcuts. You control when playback pauses.
+If the subtitle changes under a stationary pointer, the script waits for you
+to move it again.
 
-Для перевода используется Google Translate через системный `curl.exe`.
-При выборе слова передаётся только оно. Если словарь вернул и существительное,
-и глагол, плеер может поменять их порядок по предыдущему английскому слову.
-Например, после `the` первым будет существительное. Вся реплика передаётся
-только по F5 или команде «Перевести реплику» в меню субтитров.
-До 512 результатов кэшируются в памяти процесса. Нужны текстовые субтитры.
-На стилизованных ASS расположение слов может отличаться от подсветки.
-Графические субтитры PGS и VobSub не поддерживаются.
+- **Ctrl+F5** and **Ctrl+Shift+F5** let you move between words without a mouse.
+  **Esc** dismisses the translation. Opening a menu hides the tooltip and keeps
+  the selection until the subtitle line or track changes.
+- **F5** translates the visible line. Moving the pointer leaves the full-line
+  translation in place. Press F5 again to hide it, or wait for the next line.
+  If a request fails, F5 retries it.
+- **F6** saves the visible translation. A bookmark can hold several words and
+  a full-line translation. Select a line in **F7** to see its translations
+  below the list. Search works offline across restarts and ignores case in
+  both Russian and English.
+- **Ctrl+I** turns translation off and cancels the current request. Translation
+  starts off each time you launch mpv. The [settings file](script-opts/native-subtitle-hover.conf)
+  controls the target language, delay and highlight color. Set `show_shortcuts=yes`
+  to show shortcuts beside translations.
 
-## Карточки Anki
+The script uses the system `curl.exe` to contact Google Translate. Selecting a
+word sends just that word. The script uses the preceding English word locally
+to rank dictionary results. For example, after *the* it favors a noun over a
+verb. Only F5 or the equivalent command in the subtitles menu sends the entire
+line. Up to 512 results stay in memory for the current session.
 
-**Ctrl+F9** открывает колоду `mpv`. Если Anki закрыт, плеер попробует запустить
-его из стандартной папки пользователя Windows. Откройте нужный профиль Anki.
+Translation requires text subtitles. Highlights can be offset with heavily
+styled ASS subtitles. PGS and VobSub are image formats and do not provide text.
 
-1. Включите перевод через **Ctrl+I**. Пробел ставит видео на паузу по желанию.
-2. Наведите на слово, выберите его через **Ctrl+F5** или нажмите **F5** для реплики.
-3. Когда появится перевод, нажмите **F9** один раз. Можно продолжить просмотр.
+## Anki flashcards
 
-Карточка слова показывает слово и реплику с выделенным вхождением. Для целой
-фразы оригинал выводится один раз. На лицевой стороне есть звук, на обороте
-появятся перевод, кадр, имя файла без пути и время. Учитываются выбранные
-дорожки, сдвиг субтитров и задержка звука. При отсутствии дорожки соответствующее
-вложение пропускается. Для сетевого видео сохраняется только текст с временем,
-для реплики длиннее минуты пропускается аудио.
+**Ctrl+F9** opens the `mpv` deck. If Anki is closed, mpv tries to launch it
+from the default Windows user installation. Select the Anki profile you want.
 
-Если Anki закрыт, **F9** оставляет перевод на экране. Откройте колоду через
-**Ctrl+F9** и повторите **F9**, пока нужная реплика видна. Автоматической очереди
-нет. **F6** сохраняет локальную закладку независимо от Anki. Повтор той же
-записи в колоде отсеивается по первому полю `Expression`.
+1. Enable translation with **Ctrl+I**. Pause with Space if you want to.
+2. Hover over a word, select it with **Ctrl+F5** or press **F5** for the full line.
+3. Once the translation appears, press **F9** once. You can keep watching.
 
-### Первое подключение на другом компьютере
+A word card shows the word and highlights its occurrence in the sentence.
+A sentence card shows the original line once. Audio plays on the front.
+The back includes the translation, a still frame, the file name without its
+path and the timestamp. Export respects the selected tracks, subtitle delay
+and audio delay. Missing tracks are skipped. Streams produce text and time
+only. Lines longer than one minute export without audio.
 
-- Установите [Anki Desktop](https://apps.ankiweb.net/) и дополнение
-  [AnkiConnect](https://ankiweb.net/shared/info/2055492159) с кодом `2055492159`.
-  Перезапустите Anki. Приложение, дополнение и личная коллекция в архив профиля не входят.
-- Нажмите **Ctrl+F9** в mpv. При первом обращении плеер создаёт колоду и тип
-  записи `mpv · Субтитры` в открытом профиле. Изменённые шаблоны сохраняются.
-  Если набор полей несовместим, экспорт остановится с подсказкой.
-- В [настройках](script-opts/mpvacious.conf) можно изменить колоду, порт и запас
-  звука по краям. По умолчанию используется `127.0.0.1:8765`. Для AnkiConnect
-  с ключом предусмотрена переменная окружения `ANKICONNECT_API_KEY`. Храните
-  ключ вне репозитория.
+If Anki is closed, F9 leaves the translation visible. Open the deck with Ctrl+F9
+and press F9 again while the line is still visible. There is no background
+queue. **F6** saves a local bookmark even when Anki is unavailable. The first
+field, `Expression`, identifies duplicates within the deck.
 
-Для экспорта используется [mpvacious](https://github.com/Ajatt-Tools/mpvacious).
-Модули карточек загружаются по запросу. При обычном просмотре профиль не запускает
-Anki и не опрашивает его. Для локального видео подходит FFmpeg из `tools` или сам mpv.
+### Set up Anki on another computer
 
-## Закладки
+1. Install [Anki Desktop](https://apps.ankiweb.net/) and
+   [AnkiConnect](https://ankiweb.net/shared/info/2055492159) using add-on code
+   `2055492159`. Restart Anki. The profile archive excludes the app, add-on and
+   your personal collection.
+2. Press **Ctrl+F9** in mpv. The first connection creates the `mpv` deck and
+   its [subtitle note type](scripts/mpvacious/config/card.lua) in the active Anki
+   profile. The exporter keeps custom templates and warns you if the fields
+   are incompatible.
+3. Change the deck, port or audio padding in [mpvacious.conf](script-opts/mpvacious.conf).
+   The default endpoint is `127.0.0.1:8765`. If AnkiConnect requires an API
+   key, set `ANKICONNECT_API_KEY` in your environment. Keep the key out of Git.
 
-Нажмите **F6** на интересной фразе. Плеер запомнит её текст и время начала
-с учётом задержки субтитров. В паузе между фразами, без текстовых субтитров
-или при скрытых субтитрах сохраняется текущий момент. Повторное нажатие
-в том же месте не создаёт дубликат.
+The profile loads [mpvacious](https://github.com/Ajatt-Tools/mpvacious) export
+modules on demand. Ordinary playback never starts or polls Anki. Local video
+export uses FFmpeg in `tools` or mpv itself.
 
-На шкале появится бирюзовая закладка. Наведите на неё мышь для предпросмотра
-или щёлкните для точного перехода. В списке **F7** можно искать по тексту
-и удалять метки клавишей **Delete** или значком корзины.
-Переход из списка сохраняет паузу, если видео было остановлено.
+## Bookmarks
 
-Закладки привязаны к пути локального файла. В `%APPDATA%\mpv\bookmarks.json`
-остаются пути, время, текст отмеченных реплик и сохранённые переводы. Этот личный
-файл не попадает в экспорт или в Git. При переносе на другой ПК его можно сохранить отдельно.
+Press **F6** during dialogue to save the subtitle and its start time, including
+any subtitle delay. In a gap, with hidden subtitles or without text subtitles,
+F6 saves the playback position. Repeating the action at the same position
+keeps a single bookmark.
 
-## Субтитры
+Hover over a teal marker on the timeline to preview the scene. Click it to
+seek to the exact position. At the ends of the timeline, markers shrink to
+short ticks to keep the times readable.
 
-- **Ctrl+R / Ctrl+К** повторяет реплику с учётом задержки. В промежутке между
-  репликами mpv пытается найти предыдущую. При отключённых субтитрах пауза сохраняется.
-- **Z / X** сдвигают субтитры на 0,1 с. **Ctrl+F6** открывает синхронизацию по
-  выбранной звуковой дорожке, другой дорожке субтитров или текущей ручной задержке.
-  Поддерживаются SRT и ASS. Результат записывается отдельно в `retimed-subtitles`
-  и выбирается в плеере. При повторном сохранении к имени добавляется номер.
-  Исходная дорожка остаётся доступна.
-- Английский язык имеет приоритет, затем русский. Порядок можно изменить в
-  `alang` и `slang` в [mpv.conf](mpv.conf). Файлы наподобие `Film.ru.srt`
-  подхватываются рядом с `Film.mkv` и в подпапках `Subs` и `Subtitles`.
+Press **F7** and type to search saved lines and translations, even offline.
+Use **Enter** to jump without changing the pause state. To remove a bookmark,
+click the trash icon or press **Delete** (**Shift+Delete** while searching).
 
-## Что загружается
+Bookmarks are tied to local file paths. `%APPDATA%\mpv\bookmarks.json` stores
+paths, times, saved text and translations. Export and Git exclude this private
+file. Back it up separately when moving to another computer.
 
-[uosc](https://github.com/tomasklaen/uosc) отвечает за интерфейс и навигацию.
-[thumbfast](https://github.com/po5/thumbfast) запускает второй экземпляр mpv для
-локального видео при первом наведении на шкалу. После 15 секунд бездействия он завершается.
-Для звука и сетевых потоков миниатюры отключены. Настройки и скрипты со шрифтами занимают
-около 1 МиБ. Для просмотра не нужны отдельный сервер, автозапуск или Python.
+## Subtitle tracks and timing
 
-Основной плеер сам выбирает [аппаратный декодер](https://mpv.io/manual/stable/#options-hwdec).
-При выходе он запоминает позицию, дорожки и задержки. Скорость и громкость не входят в
-сохраняемые параметры. Снимки в PNG попадают в `screenshots` внутри папки конфигурации.
+- **Ctrl+R** replays the current line with subtitle delay applied. Between lines,
+  mpv tries to find the previous one. With subtitles disabled, the pause state
+  stays unchanged.
+- **Z / X** shift subtitles by 0.1 seconds. **Ctrl+F6** can sync against the
+  selected audio track, align with another subtitle track or save a manual
+  delay. The script supports SRT and ASS. It writes a separate file in
+  `retimed-subtitles` and selects it. Repeated saves add a number to the file
+  name. The original track stays available.
+- The profile prefers English, then Russian. Edit `alang` and `slang` in
+  [mpv.conf](mpv.conf) to change the order. mpv looks for matching files
+  such as `Film.ru.srt` alongside `Film.mkv` and in `Subs` and `Subtitles`.
 
-## Установка или восстановление
+## What runs during playback
 
-Проверено на Windows с mpv 0.42 и PowerShell 7. Для установки только профиля
-запустите из распакованной папки
+[uosc](https://github.com/tomasklaen/uosc) provides the interface and navigation.
+[thumbfast](https://github.com/po5/thumbfast) starts a second mpv process the
+first time you hover over the timeline of a local video. It exits after 15
+seconds of inactivity. Thumbnails are disabled for audio and network streams.
+The scripts, fonts and configuration take about 1 MiB. Playback needs no server,
+startup service or Python installation.
+
+mpv selects a [hardware decoder](https://mpv.io/manual/stable/#options-hwdec)
+automatically. On exit it remembers the playback position, tracks and delays.
+Speed and volume reset for the next session. PNG screenshots go into
+`screenshots` in the configuration directory.
+
+## Installation and restore
+
+Tested on Windows with mpv 0.42 and PowerShell 7. Install mpv separately,
+extract this repository and open PowerShell in the extracted folder.
+To install just the profile, run the following command.
 
 ```powershell
 .\install.ps1
 ```
 
-Для установки с синхронизацией субтитров и обновлениями плеера укажите
-каталог уже установленного mpv x86_64
+To include subtitle sync and player updates, supply the path to your existing
+x86_64 mpv installation.
 
 ```powershell
 .\install.ps1 -WithSubtitleSync -PlayerDir D:\utils\mpv
 ```
 
-Оба параметра независимы. `-WithSubtitleSync` загружает FFmpeg и ffsubsync
-с проверкой SHA-256 архивов и программ. В папке `tools` они занимают
-около 129 МиБ. FFmpeg также участвует в сохранении карточек.
-`-PlayerDir` добавляет обновление плеера и сохраняет прежний `updater.bat`
-в резервной копии. Ассоциации файлов остаются прежними.
+Either switch works on its own. `-WithSubtitleSync` downloads FFmpeg and
+ffsubsync, verifies SHA-256 checksums for the archives and executables, and
+installs them in `tools` (about 129 MiB). FFmpeg also helps create Anki cards.
+`-PlayerDir` enables player updates and backs up the existing `updater.bat`.
+File associations stay unchanged.
 
-Установщик копирует снимок в `%APPDATA%\mpv`. Прежние версии заменяемых файлов
-сохраняются в `.sync-backups` рядом с установщиком. Посторонние файлы остаются на месте.
-Настройки применяются при следующем запуске. При наличии `portable_config` рядом
-с mpv.exe укажите этот каталог через `-ConfigDir`. Проверьте, что рядом с mpv.exe
-нет второго комплекта тех же скриптов. О путях поиска см. [руководство mpv](https://mpv.io/manual/stable/#files-on-windows).
+The installer copies the snapshot to `%APPDATA%\mpv`. It backs up replaced
+files in `.sync-backups` next to the installer and leaves unrelated files alone.
+Restart mpv to load the settings. If a `portable_config` folder exists next to
+`mpv.exe`, pass it with `-ConfigDir`. Check for duplicate script copies in
+the player folder. See [mpv's Windows search paths](https://mpv.io/manual/stable/#files-on-windows).
 
-## Автообновление
+## Automatic updates
 
-При обычном запуске установленного mpv проверка происходит при первом
-закрытии после истечения семи дней. Во время просмотра сеть для обновлений
-не используется. Если другое окно плеера ещё открыто, замена откладывается.
-Служба и задача планировщика не нужны. Обновляются mpv и его экземпляр
-FFmpeg в `tools`. Пользовательские скрипты, закладки и ffsubsync сохраняются.
+After a normal launch, mpv checks for updates on the first exit once seven
+days have passed. The updater makes no network requests during playback.
+If another mpv window is open, replacement is deferred. The updater requires
+no service or scheduled task. It updates mpv and its FFmpeg binary in `tools`
+and preserves scripts, bookmarks and ffsubsync.
 
-- **Ещё → Проверить обновления mpv при выходе** запускает внеплановую
-  проверку после закрытия. Повторный выбор отменяет её.
-- Для ручного запуска закройте плеер и откройте `updater.bat` рядом с `mpv.exe`.
-- В `settings.xml` рядом с плеером задаются интервал `weekly` или `daily`,
-  архитектура `x86_64`, удаление архивов `autodelete` и обновление FFmpeg
-  `getffmpeg`. В `.mpv-update-status` записаны срок следующей проверки
-  в секундах Unix и результат последней попытки. При ошибке скачивания
-  повторная проверка разрешена через сутки.
-- Для отключения автоматических проверок переименуйте `update-mpv.ps1`
-  рядом с `mpv.exe` или удалите `scripts/player-update.lua` из профиля.
-  Для режима с явным `--config-dir` доступен ручной запуск.
+- In the **More** menu, select the command to check for updates on exit.
+  Select it again to cancel the extra check.
+- To run a check manually, close mpv and launch `updater.bat` next to `mpv.exe`.
+- In `settings.xml` beside the player, configure the interval (`weekly` or `daily`),
+  architecture (`x86_64`), archive cleanup (`autodelete`) and FFmpeg updates
+  (`getffmpeg`). `.mpv-update-status` records the next check as a Unix timestamp
+  and the last result. Failed downloads can be retried after one day.
+- To disable automatic checks, rename `update-mpv.ps1` beside `mpv.exe` or
+  remove `scripts/player-update.lua` from the profile. Use manual checks when
+  running mpv with an explicit `--config-dir`.
 
-Проверка и загрузка идут через [релизы shinchiro](https://github.com/shinchiro/mpv-winbuild-cmake/releases).
-Проверяется SHA-256 каждого архива. Сборка старше установленной пропускается.
+Updates come from [shinchiro's releases](https://github.com/shinchiro/mpv-winbuild-cmake/releases).
+The updater checks the SHA-256 of each archive and skips older builds.
 
-## Изменения и проверка
+## Export and testing
 
-Правьте активную конфигурацию в `%APPDATA%\mpv`. Экспорт в проект требует Python 3.9+
-и не включает инструменты, кэш, историю, снимки экрана и созданные субтитры.
-Для другого источника укажите `--source`. Предыдущие версии сохраняются в `.sync-backups`.
+Edit the active configuration in `%APPDATA%\mpv`. Export requires Python 3.9+
+and excludes tools, caches, playback history, screenshots and generated subtitles.
+Use `--source` to specify another folder. The exporter saves previous versions
+in `.sync-backups`.
 
 ```powershell
 python .\sync_config.py --list
@@ -237,21 +251,22 @@ python .\tests\anki_integration.py D:\utils\mpv\mpv.exe --online
 git diff --stat
 ```
 
-`smoke.py` проверяет запуск профиля без сети и окна. `playback.py` создаёт
-во временной папке тестовый MKV с речью и субтитрами. Он проверяет управление,
-миниатюры, повтор реплик, отмену перемотки, закладки и три способа синхронизации.
-Для него нужны Windows с локальным голосом, FFmpeg и ffsubsync из `tools`.
-При необходимости укажите каталог инструментов через `--tools`. Параметр
-`--online` добавляет перевод тестовых слов и фразы через Google, проверку кэша
-и поиск по сохранённому переводу. Без этого параметра проверяются разметка слов,
-маленькое окно и реакция на недоступный переводчик. Обе команды
-используют отключённый аудиовыход и не затрагивают историю просмотра.
+- `smoke.py` loads the profile offline without opening a window.
+- `playback.py` creates a temporary MKV with speech and subtitles. It exercises
+  controls, small windows, menu search, thumbnails, replay, seek undo, bookmarks
+  and all three sync methods. It requires a local Windows speech voice, FFmpeg
+  and ffsubsync in `tools`. Use `--tools` for another location. The offline
+  checks cover word positions and an unavailable translation service.
+  `--online` adds Google translation requests for test words and a sentence,
+  cache checks and searches by saved translation.
+- `anki_integration.py` launches Anki Desktop with a copy of AnkiConnect in
+  a separate temporary directory. It checks the collection path and isolated
+  port before sending commands. With `--online` it tests word and sentence
+  cards, repeated-word highlighting, translations, stills, audio, track changes,
+  duplicate protection and unavailable Anki. Use `--anki`, `--addon` or `--tools`
+  for custom paths.
 
-`anki_integration.py` запускает Anki Desktop с копией кода AnkiConnect в отдельном
-временном каталоге. Тест проверяет путь к коллекции и изолированный порт до
-отправки команд. С `--online` он проверяет слово, фразу, выделение повтора,
-перевод, кадр и речь, переключение дорожек, защиту от дублей и недоступный Anki.
-Параметры `--anki`, `--addon` и `--tools` задают нестандартные пути. Личные
-карточки, настройки Anki и история просмотра для тестов не используются.
+These tests disable audio output and leave your playback history, personal Anki
+cards and Anki settings alone.
 
-[Источники и локальные правки](UPSTREAM.md) · [Выбор компонентов](RESEARCH.md)
+[Sources and local changes](UPSTREAM.md) · [Component choices and measurements](RESEARCH.md)

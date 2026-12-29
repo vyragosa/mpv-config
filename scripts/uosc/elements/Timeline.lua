@@ -1,3 +1,5 @@
+-- Based on uosc 5.13.0 (https://github.com/tomasklaen/uosc), LGPL 2.1.
+-- Modified by vyragosa, 2026-12-29: bookmark markers and subtitle-aware previews.
 local Element = require('elements/Element')
 
 ---@class Timeline : Element
@@ -20,6 +22,23 @@ function Timeline:init()
 	self.has_thumbnail = false
 	self.heatmap = nil
 
+	-- Invalidate on cue/style changes. Measure only when a preview needs it.
+	local function invalidate()
+		self.preview_bounds = nil
+		if self.is_hovered or self.pressed then request_render() end
+	end
+	for _, name in ipairs({
+		'sub-text', 'sub-visibility', 'sub-font', 'sub-font-size', 'sub-scale', 'sub-pos',
+		'sub-margin-x', 'sub-margin-y', 'sub-margin-y-offset', 'sub-align-x', 'sub-align-y',
+		'sub-bold', 'sub-italic', 'sub-spacing', 'sub-outline-size', 'sub-line-spacing',
+		'sub-scale-by-window', 'sub-scale-with-window', 'sub-use-margins',
+		'user-data/native-hover/geometry/caption_rect', 'user-data/native-hover/geometry/tooltip_rect',
+	}) do self:observe_mp_property(name, invalidate) end
+	self:register_disposer(function()
+		self:clear_thumbnail()
+		if self.measure then self.measure:remove() end
+	end)
+
 	self:decide_progress_size()
 	self:update_dimensions()
 
@@ -41,7 +60,10 @@ end
 function Timeline:decide_enabled()
 	local previous = self.enabled
 	self.enabled = not self.obstructed and state.duration ~= nil and state.duration > 0 and state.time ~= nil
-	if self.enabled ~= previous then Elements:trigger('timeline_enabled', self.enabled) end
+	if self.enabled ~= previous then
+		if not self.enabled then self:clear_thumbnail() end
+		Elements:trigger('timeline_enabled', self.enabled)
+	end
 end
 
 function Timeline:get_effective_size()
@@ -53,6 +75,7 @@ end
 function Timeline:get_is_hovered() return self.enabled and self.is_hovered end
 
 function Timeline:update_dimensions()
+	self.preview_bounds = nil
 	self.size = round(options.timeline_size * state.scale)
 	self.top_border = round(options.timeline_border * state.scale)
 	self.line_width = round(options.timeline_line_width * state.scale)
@@ -127,6 +150,151 @@ function Timeline:set_from_cursor(fast)
 	end
 end
 
+-- Hide timestamp-only chapter titles on hover, preserving the chapter list.
+local function is_clock(title)
+	local value = title:match('^%s*(.-)%s*$')
+	value = (value:match('^%[(.-)%]$') or value:match('^%((.-)%)$') or value):gsub('[.,]%d+$', '')
+	return value:match('^%d+:[0-5]%d:[0-5]%d$') or value:match('^%d+:[0-5]%d$')
+end
+
+function Timeline:caption_bounds()
+	if not mp.get_property_bool('sub-visibility') then return end
+	local text = mp.get_property('sub-text', '')
+	if text == '' then return end
+	local rect = mp.get_property_native('user-data/native-hover/geometry/caption_rect')
+	if rect then return rect end
+
+	-- Without the translator, ask libass for the visible text's ink bounds.
+	local dim = mp.get_property_native('osd-dimensions')
+	local w, h = display.width, display.height
+	local video_h = math.max(1, h - dim.mt - dim.mb)
+	local margins = mp.get_property_bool('sub-use-margins', true)
+	local unit = (state.sub_scale or 1) * h / 720
+	if not mp.get_property_bool('sub-scale-with-window', true) then
+		local video_w = math.max(1, w - dim.ml - dim.mr)
+		unit = unit * (margins and math.min(h, w * video_h / video_w) or video_h) / h
+	end
+	if not mp.get_property_bool('sub-scale-by-window', true) then unit = unit * 720 / h end
+	local mx = mp.get_property_number('sub-margin-x', 19) * unit
+	local my = ((state.sub_margin or 0) + (state.sub_offset or 0)) * unit
+	local left, right = margins and 0 or dim.ml, margins and w or w - dim.mr
+	local top, bottom = margins and 0 or dim.mt, margins and h or h - dim.mb
+	local ax, ay = mp.get_property('sub-align-x'), state.sub_alignment
+	local x = ax == 'left' and left + mx or ax == 'right' and right - mx or (left + right) / 2
+	local y = ay == 'top' and top + my or ay == 'center' and (top + bottom) / 2 or bottom - my
+	y = y - (100 - mp.get_property_number('sub-pos', 100)) * video_h / 100
+	local align = (ay == 'top' and 6 or ay == 'center' and 3 or 0) + (ax == 'left' and 1 or ax == 'right' and 3 or 2)
+	if not self.measure then
+		self.measure = mp.create_osd_overlay('ass-events')
+		self.measure.hidden, self.measure.compute_bounds = true, true
+	end
+	local font = mp.get_property('sub-font', 'sans-serif'):gsub('[{}\\\r\n]', '')
+	self.measure.res_x, self.measure.res_y = w, h
+	self.measure.data = string.format(
+		'{\\an%d\\pos(%.2f,%.2f)\\fn%s\\fs%.2f\\b%d\\i%d\\fsp%.2f\\bord%.2f\\shad0\\blur0\\q0}',
+		align, x, y, font, mp.get_property_number('sub-font-size', 38) * unit,
+		mp.get_property_bool('sub-bold') and 1 or 0, mp.get_property_bool('sub-italic') and 1 or 0,
+		mp.get_property_number('sub-spacing', 0) * unit, mp.get_property_number('sub-outline-size', 2) * unit
+	) .. ass_escape(text)
+	local bounds = self.measure:update()
+	local spacing = mp.get_property_number('sub-line-spacing', 0)
+	if bounds and spacing > 0 then
+		local _, breaks = text:gsub('\n', '')
+		bounds.y0 = bounds.y0 - spacing * unit * breaks
+	end
+	return bounds
+end
+
+function Timeline:preview_bottom(center, width, height, bottom)
+	if not self.preview_bounds then
+		self.preview_bounds = {
+			caption = self:caption_bounds(),
+			translation = mp.get_property_native('user-data/native-hover/geometry/tooltip_rect'),
+		}
+	end
+	local pad = round(7 * state.scale)
+	center = clamp(width / 2, center, display.width - width / 2)
+	local function avoid(rect)
+		if rect and rect.x0 and center + width / 2 + pad > rect.x0 and center - width / 2 - pad < rect.x1
+			and bottom > rect.y0 - pad and bottom - height < rect.y1 + pad then
+			bottom = math.floor(rect.y0 - pad)
+		end
+	end
+	avoid(self.preview_bounds.caption)
+	avoid(self.preview_bounds.translation)
+	return bottom
+end
+
+local function preview_title(seconds, bookmark, size, gap, max_height)
+	if bookmark then
+		local marks = require('lib/bookmarks')
+		return marks.preview(marks.label(bookmark), size, gap, max_height)
+	end
+	if config.opacity.chapters <= 0 or #state.chapters == 0 then return end
+	local _, chapter = itable_find(state.chapters, function(c) return seconds >= c.time end, #state.chapters, 1)
+	if not chapter or chapter.is_end_only or is_clock(chapter.title) then return end
+	return chapter.title_wrapped, {
+		size = size, offset = gap, margin = gap, responsive = false, bold = true,
+		width_overwrite = chapter.title_wrapped_width * size, lines = chapter.title_lines,
+	}
+end
+
+function Timeline:render_preview(ass, cursor_x, seconds, bookmark, bottom, gap)
+	local size, margin = self.font_size, self.ax + gap
+	local time = format_time(seconds, state.duration)
+	local opts = {size = size, offset = 0, margin = gap, responsive = false, timestamp = options.time_precision > 0}
+	opts.width_overwrite = timestamp_width(time, opts)
+	local footer = size + 2 * round(size / 6)
+	local time_width = opts.width_overwrite + 2 * round(size / 3)
+	local title, label = preview_title(seconds, bookmark, size, gap, bottom - footer - margin - gap)
+	local title_width = title and label.width_overwrite + 2 * round(label.size / 3) or 0
+	local title_height = title and label.lines * label.size + 2 * round(label.size / 6) + gap or 0
+
+	local border = math.ceil(math.max(2, state.radius / 2) * state.scale)
+	local w, h = thumbnail.width, thumbnail.height
+	local frame_width = w + 2 * border
+	if not thumbnail.disabled and w >= time_width and h > 0 and frame_width + 2 * margin <= display.width
+		and (not self.pressed or self.pressed.distance < 5) then
+		local inline = title and label.lines == 1 and title_width + time_width + size <= w
+		local extra = inline and 0 or title_height
+		local x = round(clamp(margin + border, cursor_x - w / 2, display.width - w - margin - border))
+		local center = x + w / 2
+		local base = self:preview_bottom(center, math.max(frame_width, title_width), h + border + footer + extra, bottom)
+		local y = base - footer - h
+		if y - border - extra >= margin and title_width <= display.width - 2 * margin then
+			-- The picture and its time move as one, including at the edges.
+			ass:rect(x - border, y - border, x + w + border, base, {
+				color = bg, border = 1, border_color = fg, radius = state.radius,
+				opacity = {main = config.opacity.thumbnail, border = 0.08 * config.opacity.thumbnail},
+			})
+			local cy = base - footer / 2
+			local draw = opts.timestamp and ass.timestamp or ass.txt
+			draw(ass, inline and x + w - 2 * gap or center, cy, inline and 6 or 5, time, {size = size, color = fg})
+			if inline then
+				ass:txt(x + 2 * gap, cy, 4, title, {size = label.size, color = fg, bold = label.bold})
+			elseif title then
+				ass:tooltip({ax = x, bx = x + w, ay = y - border}, title, label)
+			end
+			local pts = state.rebase_start_time == false and state.start_time and seconds - state.start_time or seconds
+			mp.commandv('script-message-to', 'thumbfast', 'thumb', pts, x, y)
+			self.has_thumbnail = true
+			return true
+		end
+	end
+
+	-- In a short window keep the seek target readable. The complete title
+	-- stays available in the chapter or bookmark menu.
+	local base = self:preview_bottom(cursor_x, math.max(time_width, title_width), footer + title_height, bottom)
+	if title and (base < footer + title_height + margin or title_width > display.width - 2 * margin) then
+		title = nil
+		base = self:preview_bottom(cursor_x, time_width, footer, bottom)
+	end
+	if base < footer + margin then base = bottom end
+	local anchor = ass:tooltip({ax = cursor_x, bx = cursor_x, ay = base}, time, opts)
+	if title then ass:tooltip(anchor, title, label) end
+	return false
+end
+
 function Timeline:clear_thumbnail()
 	if self.has_thumbnail then
 		mp.commandv('script-message-to', 'thumbfast', 'clear')
@@ -160,6 +328,7 @@ function Timeline:handle_cursor_up()
 end
 function Timeline:on_global_mouse_leave()
 	self.pressed = false
+	self:clear_thumbnail()
 end
 
 function Timeline:on_global_mouse_move()
@@ -492,82 +661,8 @@ function Timeline:render()
 		local color = ((fax - 0.5) < cursor_x and cursor_x < (fbx + 0.5)) and bg or fg
 		local ax, ay, bx, by = cursor_x - 0.5, fay, cursor_x + 0.5, fby
 		ass:rect(ax, ay, bx, by, {color = color, opacity = 0.33})
-		local tooltip_anchor = {ax = ax, ay = ay - self.top_border, bx = bx, by = by}
-
-		-- Timestamp
-		local opts = {
-			size = self.font_size, offset = timestamp_gap, margin = tooltip_gap, timestamp = options.time_precision > 0,
-		}
-		local hovered_time_human = format_time(hovered_seconds, state.duration)
-		opts.width_overwrite = timestamp_width(hovered_time_human, opts)
-		tooltip_anchor = ass:tooltip(tooltip_anchor, hovered_time_human, opts)
-
-		local thumb_bottom = tooltip_anchor.ay
-		if state.has_sub and state.sub_margin and state.sub_alignment == 'bottom' then
-			local reserve = (state.sub_margin + (state.sub_offset or 0) + 96)
-				* (state.sub_scale or 1) * display.height / 720
-			thumb_bottom = math.min(thumb_bottom, display.height - reserve)
-		end
-		local title, title_opts, title_height = nil, nil, 0
-		if hovered_bookmark then
-			thumb_bottom = math.max(thumb_bottom, display.height * 0.35)
-			local marks = require('lib/bookmarks')
-			title, title_opts = marks.preview(marks.label(hovered_bookmark), self.font_size, tooltip_gap,
-				thumb_bottom - 2 * tooltip_gap)
-			title_height = (title_opts.lines + 0.5) * title_opts.size + 4 * tooltip_gap
-			tooltip_anchor.ay = thumb_bottom
-		end
-
-		-- Give the saved text priority when the preview and title cannot both fit.
-		if not thumbnail.disabled
-			and (not hovered_bookmark or thumb_bottom > thumbnail.height + title_height)
-			and (not self.pressed or self.pressed.distance < 5)
-			and thumbnail.width ~= 0
-			and thumbnail.height ~= 0
-		then
-			local border = math.ceil(math.max(2, state.radius / 2) * state.scale)
-			local thumb_x_margin, thumb_y_margin = border + tooltip_gap + bax, border + tooltip_gap
-			local thumb_width, thumb_height = thumbnail.width, thumbnail.height
-			local thumb_x = round(clamp(
-				thumb_x_margin,
-				cursor_x - thumb_width / 2,
-				display.width - thumb_width - thumb_x_margin
-			))
-			local thumb_y = round(math.max(thumb_y_margin, thumb_bottom - thumb_y_margin - thumb_height))
-			local ax, ay = (thumb_x - border), (thumb_y - border)
-			local bx, by = (thumb_x + thumb_width + border), (thumb_y + thumb_height + border)
-			ass:rect(ax, ay, bx, by, {
-				color = bg,
-				border = 1,
-				opacity = {main = config.opacity.thumbnail, border = 0.08 * config.opacity.thumbnail},
-				border_color = fg,
-				radius = state.radius,
-			})
-			local thumb_seconds = (state.rebase_start_time == false and state.start_time) and
-				(hovered_seconds - state.start_time) or hovered_seconds
-			mp.commandv('script-message-to', 'thumbfast', 'thumb', thumb_seconds, thumb_x, thumb_y)
-			self.has_thumbnail, rendered_thumbnail = true, true
-			tooltip_anchor.ay = ay
-		end
-
-		-- Chapter title
-		if hovered_bookmark then
-			ass:tooltip(tooltip_anchor, title, title_opts)
-		elseif config.opacity.chapters > 0 and #state.chapters > 0 then
-			local _, chapter = itable_find(state.chapters, function(c) return hovered_seconds >= c.time end,
-				#state.chapters, 1)
-			if chapter and not chapter.is_end_only then
-				ass:tooltip(tooltip_anchor, chapter.title_wrapped, {
-					size = self.font_size,
-					offset = tooltip_gap,
-					responsive = false,
-					bold = true,
-					width_overwrite = chapter.title_wrapped_width * self.font_size,
-					lines = chapter.title_lines,
-					margin = tooltip_gap,
-				})
-			end
-		end
+		rendered_thumbnail = self:render_preview(ass, cursor_x, hovered_seconds, hovered_bookmark,
+			bay - timestamp_gap, tooltip_gap)
 	end
 
 	-- Clear thumbnail

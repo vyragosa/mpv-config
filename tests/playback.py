@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -356,6 +357,64 @@ end)
             p.key("Ctrl+r")
             time.sleep(0.15)
             self.assertTrue(p.get("pause"))
+
+    def test_timeline_preview_keeps_one_time_with_the_frame(self):
+        # Read the actual ASS labels and decoded image position from the test
+        # copies. Production scripts don't need a diagnostics interface.
+        for name, key, value in (
+            ("uosc/main.lua", "labels", "{ass=osd.data, top=Elements.timeline.ay, size=Elements.timeline.font_size}"),
+            ("thumbfast.lua", "frame", "{x=last_x, y=last_y, w=real_w, h=real_h}"),
+        ):
+            script = self.config / "scripts" / name
+            self.addCleanup(script.write_bytes, script.read_bytes())
+            with script.open("a", encoding="utf-8") as f:
+                f.write(f"""
+mp.register_script_message('read-preview', function()
+    mp.set_property_native('user-data/test-{key}', {value})
+end)
+""")
+
+        with player(self.work, self.media, "--geometry=1600x900+8000+8000") as p:
+            def read():
+                p.command("script-message", "read-preview")
+                time.sleep(0.04)
+                return p.get("user-data/test-labels") or {}, p.get("user-data/test-frame") or {}
+
+            def chapter(title):
+                p.command("set_property", "chapter-list", [{"title": title, "time": 25.5}])
+
+            p.seek(3)
+            chapter("00:00:25.500")
+            w, h = (p.get("osd-dimensions")[key] for key in ("w", "h"))
+            p.command("mouse", round(w * 0.514), h - 8)
+            labels, frame = until(read, lambda data: data[1].get("h") and data[1].get("y"), 7)
+            times = [(float(y), text) for x, y, text in re.findall(
+                r"\\pos\(([\d.]+),([\d.]+)\)[^}]*\}(\d[\d:.,]*)$", labels["ass"], re.M)
+                if w * 0.4 < float(x) < w * 0.6]
+            self.assertEqual([text for _, text in times], ["25"])
+            self.assertLess(times[0][0], h - p.get("sub-font-size") * h / 720
+                            - (p.get("sub-margin-y") + p.get("sub-margin-y-offset")) * h / 720)
+            self.assertGreater(times[0][0], frame["y"] + frame["h"])
+            self.assertLess(times[0][0] - frame["y"] - frame["h"], labels["size"] * 1.5)
+
+            # A gap in the dialogue, hidden subtitles and empty space to the
+            # side of a line must each bring the image back to the timeline.
+            def near_bar(data):
+                ui, img = data
+                return img.get("h") and img.get("y") and ui["top"] - img["y"] - img["h"] < 2 * ui["size"]
+
+            p.command("set_property", "sub-visibility", False)
+            until(read, near_bar)
+            p.command("set_property", "sub-visibility", True)
+            until(read, lambda data: not near_bar(data))
+            p.command("mouse", round(w * 0.88), h - 8)
+            until(read, near_bar)
+            p.command("mouse", round(w * 0.514), h - 8)
+            until(read, lambda data: not near_bar(data))
+            p.seek(8)
+            until(read, near_bar)
+            chapter("12:30 — Встреча")
+            until(read, lambda data: "12:30 — Встреча" in data[0]["ass"])
 
     def test_thumbnail_appears_on_hover_and_is_released(self):
         with player(self.work, self.media) as p:

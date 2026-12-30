@@ -4,6 +4,8 @@ local utils = require 'mp.utils'
 local options = {
     enabled = false,
     pause_on_hover = false,
+    prefetch = true,
+    prefetch_concurrency = 3,
     source_lang = 'auto',
     target_lang = 'ru',
     curl_bin = 'curl.exe',
@@ -22,8 +24,12 @@ local caption, translation = '', ''
 local cue_start, cue_track
 local hovered, pending, request
 local menu_open, pinned = false, false
-local cache, cache_entries, request_count = {}, 0, 0
+local cache, cache_keys, next_slot = {}, {}, 1
+local request_count = 0
 local status = 'disabled'
+local queue, fetching, running = {}, {}, 0
+local retry_after = 0
+local concurrency = math.max(1, math.min(3, math.floor(options.prefetch_concurrency)))
 
 if options.curl_bin == 'curl.exe' and os.getenv('SystemRoot') then
     options.curl_bin = utils.join_path(os.getenv('SystemRoot'), 'System32/curl.exe')
@@ -68,6 +74,7 @@ local function publish()
     mp.set_property_native('user-data/native-hover', {
         enabled = enabled, pause_on_hover = options.pause_on_hover,
         status = status, request_count = request_count, note = note,
+        prefetch_pending = #queue + running,
         mode = hovered and (hovered.line and 'line' or 'word') or '',
         source = hovered and hovered.lookup or '',
         cue_start = hovered and cue_start, cue_track = hovered and cue_track,
@@ -293,7 +300,9 @@ local function draw_tooltip(text)
     -- uosc gives the right-hand volume bar's left edge as a fraction of the window.
     local left, right = width * (margins.l or 0), width * ((margins.r or 0) > 0 and margins.r or 1)
     local block = geometry.caption_rect
-    local above, below = block.y0 - top - 2*gap, bottom - block.y1 - 2*gap
+    -- A compact player can put its controls above the subtitle.
+    local ceiling = math.min(block.y0, bottom)
+    local above, below = ceiling - top - 2*gap, bottom - block.y1 - 2*gap
     local room = math.max(above, below)
     local limit = math.min(math.max(360, options.tooltip_max_width * height / 720), right-left-2*(pad+gap))
     if room < size or limit < 1 then
@@ -350,7 +359,7 @@ local function draw_tooltip(text)
     local box_width, box_height = (content_width + 2*pad)*scale, (content_height + 2*gap)*scale
     local x = (hovered.rect.x0 + hovered.rect.x1 - box_width)/2
     x = math.max(left + gap, math.min(x, right - box_width - gap))
-    local y = (above >= box_height or above >= below) and block.y0-gap-box_height or block.y1+gap
+    local y = (above >= box_height or above >= below) and ceiling-gap-box_height or block.y1+gap
     local events = {rounded_box(x, y, x+box_width, y+box_height, size*0.44, '211B17', 10)}
     for _, row in ipairs(rows) do
         events[#events+1] = string.format(
@@ -425,9 +434,7 @@ local function parse_translation(json, target)
     return entry
 end
 
-local function translate(target)
-    pending = nil
-    status = 'translating'
+local function fetch(target, done)
     request_count = request_count + 1
     local url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' ..
         uri_encode(options.source_lang) .. '&tl=' .. uri_encode(options.target_lang) ..
@@ -437,30 +444,100 @@ local function translate(target)
         name='subprocess', playback_only=true, capture_stdout=true, capture_stderr=true,
         args={options.curl_bin, '--disable', '--silent', '--fail', '--connect-timeout', '4', '--max-time', '8', url},
     }, function(success, result)
-        if handle ~= request or hovered ~= target then return end
-        request = nil
-        if pending then pending:kill(); pending = nil end
         local entry = success and result and result.status == 0 and parse_translation(result.stdout or '', target)
-        if entry then
-            if cache_entries >= 512 then cache, cache_entries = {}, 0 end
-            cache[cache_key(target)] = entry
-            cache_entries = cache_entries + 1
-            status = 'translated'
-            draw_tooltip(meaning(entry, target))
-        else
-            status = 'unavailable'
-            local message = 'Перевод недоступен'
-            if options.show_shortcuts then
-                message = message .. (target.line and '. F5 для повтора' or '. Выберите слово ещё раз')
-            end
-            draw_tooltip(message)
-        end
-        publish()
+        done(handle, entry)
     end)
-    request = handle
+    return handle
+end
+
+local function remember(target, entry)
+    local key = cache_key(target)
+    if cache[key] then return end
+    -- Evict one old result at a time so a long video keeps its recently seen words.
+    local oldest = cache_keys[next_slot]
+    if oldest then cache[oldest] = nil end
+    cache[key], cache_keys[next_slot] = entry, key
+    next_slot = next_slot % 512 + 1
+end
+
+local function show_result(entry)
+    if pending then pending:kill(); pending = nil end
+    if entry then
+        status = 'translated'
+        draw_tooltip(meaning(entry, hovered))
+    else
+        status = 'unavailable'
+        local message = 'Перевод недоступен'
+        if options.show_shortcuts then
+            message = message .. (hovered.line and '. F5 для повтора' or '. Выберите слово ещё раз')
+        end
+        draw_tooltip(message)
+    end
+end
+
+local function pump()
+    while running < concurrency and #queue > 0 do
+        local target = table.remove(queue, 1)
+        local key = cache_key(target)
+        running = running + 1
+        fetching[key] = fetch(target, function(handle, entry)
+            if fetching[key] ~= handle then return end
+            fetching[key] = nil
+            running = running - 1
+            if entry then
+                remember(target, entry)
+            else
+                queue = {}
+                retry_after = mp.get_time() + 30
+            end
+            if hovered and cache_key(hovered) == key then show_result(entry) end
+            pump()
+        end)
+    end
+    publish()
+end
+
+local function cancel_prefetch()
+    for _, handle in pairs(fetching) do mp.abort_async_command(handle) end
+    queue, fetching, running = {}, {}, 0
+end
+
+local function prefetch_words()
+    if not options.prefetch or mp.get_time() < retry_after then return end
+    local seen, short = {}, {}
+    for _, target in ipairs(geometry.words or {}) do
+        local key = cache_key(target)
+        if not seen[key] and not cache[key] and target.lookup:find('[%a\128-\255]') then
+            seen[key] = true
+            -- Give longer words a head start over short articles and prepositions.
+            local group = #target.lookup <= 3 and short or queue
+            group[#group + 1] = target
+        end
+    end
+    for _, word in ipairs(short) do queue[#queue + 1] = word end
+    pump()
+end
+
+local function translate(target)
+    pending = nil
+    status = 'translating'
+    local key = cache_key(target)
+    if not fetching[key] then
+        -- A word selected ahead of the queue takes priority. Never fetch it twice.
+        for i, word in ipairs(queue) do
+            if cache_key(word) == key then table.remove(queue, i); break end
+        end
+        request = fetch(target, function(id, entry)
+            if id ~= request or hovered ~= target then return end
+            request = nil
+            if entry then remember(target, entry) end
+            show_result(entry)
+            publish()
+        end)
+    end
     pending = mp.add_timeout(0.35, function()
         pending = nil
-        if request ~= handle or hovered ~= target then return end
+        if hovered ~= target or status ~= 'translating' then return end
         draw_tooltip('⋯')
         publish()
     end)
@@ -494,7 +571,7 @@ local function select_target(target, keyboard)
     if saved then
         status = 'translated'
         draw_tooltip(meaning(saved, target))
-    elseif target.line then
+    elseif target.line or options.prefetch then
         return translate(target)
     else
         status = 'waiting'
@@ -539,11 +616,12 @@ local function refresh()
     local text = mp.get_property_bool('sub-visibility') and mp.get_property('sub-text', '') or ''
     local start, track = mp.get_property_number('sub-start'), mp.get_property('sid')
     local same_cue = text == caption and start == cue_start and track == cue_track
+    if not same_cue then cancel_prefetch() end
     caption, cue_start, cue_track = text, start, track
     menu_open = not not mp.get_property_native('user-data/uosc/menu/type')
     rebuild_geometry()
     -- Layout changes can end an existing hover, but a new cue under a
-    -- parked pointer must never start a lookup or pause playback.
+    -- parked pointer must never select a word or pause playback.
     local word, row
     if same_cue and not menu_open and (inside_caption or hovered) then
         word, row = hit_test(mp.get_property_native('mouse-pos'))
@@ -572,6 +650,7 @@ local function refresh()
         end
     end
     leave_caption()
+    if not same_cue then prefetch_words() end
 end
 
 local function schedule_refresh()
@@ -582,6 +661,7 @@ local function schedule_refresh()
 end
 
 local function reset_caption()
+    cancel_prefetch()
     update_pause(false)
     caption, lines, geometry, measurements = '', {}, {}, {}
     leave_caption()

@@ -133,7 +133,12 @@ class Player:
 
 
 @contextmanager
-def player(work, media, *options):
+def player(work, media, *options, profile_defaults=False):
+    # Keep ordinary tests offline and playback manual. Exercise the shipped profile separately.
+    defaults = [] if profile_defaults else [
+        "--script-opts-append=native-subtitle-hover-prefetch=no",
+        "--script-opts-append=native-subtitle-hover-pause_on_hover=no",
+    ]
     address = r"\\.\pipe\mpv-playback-" + uuid.uuid4().hex
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -142,7 +147,8 @@ def player(work, media, *options):
         args.mpv, f"--config-dir={work / 'mpv'}", f"--input-ipc-server={address}",
         f"--watch-later-dir={work}", "--no-save-position-on-quit", "--ao=null",
         "--pause", "--no-terminal", "--no-media-controls", "--focus-on=never",
-        "--show-in-taskbar=no", "--geometry=960x540+8000+8000", *options, "--", media,
+        "--show-in-taskbar=no", "--geometry=960x540+8000+8000",
+        *defaults, *options, "--", media,
     ], startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW,
         env={**os.environ, "TEMP": str(work), "TMP": str(work)})
     try:
@@ -381,6 +387,7 @@ mp.register_script_message('read-ui', function()
     local menu = Elements.menu
     mp.set_property_native('user-data/test-ui', {
         ass = osd.data, scale = state.scale,
+        buttons_top = Elements.controls.ay, buttons_bottom = Elements.controls.by, seek_top = Elements.timeline.ay,
         rows = menu and (menu.current.height + menu.item_spacing) / menu.scroll_step,
         scroll = menu and menu.current.scroll_y / menu.scroll_step,
     })
@@ -406,7 +413,8 @@ end)
             bottom = h - (p.get("sub-margin-y") + p.get("sub-margin-y-offset")) * h / 720
             for _, y, size, t in labels:
                 if "Воспроизведение" in t or t == "Продолжить":
-                    self.assertGreater(y - size * 0.7, bottom)
+                    top = bottom - p.get("sub-font-size") * h / 720 * 1.3
+                    self.assertTrue(y + size * 0.7 < top or y - size * 0.7 > bottom)
             p.key("Ctrl+i")
             p.expect("user-data/native-hover/enabled", True)
             self.assertEqual(self.read_ui(p)[0]["scale"], ui["scale"])
@@ -414,6 +422,19 @@ end)
             time.sleep(0.08)
             p.command("keyup", "MBTN_LEFT")
             p.expect("pause", False)
+
+    def test_fullscreen_label_clears_the_volume_icon_in_a_compact_player(self):
+        self.observe_ui()
+        with player(self.work, self.media, "--geometry=360x203+8000+8000", "--mute=yes") as p:
+            p.seek(3)
+            p.key("TAB")
+            labels = until(lambda: self.read_ui(p)[1], lambda items: any(t == "crop_free" for *_, t in items))
+            x, y = next((x, y) for x, y, _, t in labels if t == "crop_free")
+            p.command("mouse", round(x), round(y))
+            labels = until(lambda: self.read_ui(p)[1], lambda items: any(t == "Полный экран" for *_, t in items))
+            _, y, size, _ = next(item for item in labels if item[3] == "volume_off")
+            _, label_y, label_size, _ = next(item for item in labels if item[3] == "Полный экран")
+            self.assertLess(y + size / 2, label_y - label_size * 0.65)
 
     def test_compact_menus_fit_rows_actions_and_chapter_times(self):
         self.observe_ui()
@@ -625,20 +646,60 @@ end)
             self.assertEqual(p.get(state + "request_count"), 0)
 
     def test_hover_clear_of_player_controls_in_a_small_window(self):
+        self.observe_ui()
         with player(self.work, self.media, "--geometry=480x270+8000+8000") as p:
             p.seek(3)
             p.key("Ctrl+i")
             p.key("TAB")
             height = p.get("osd-dimensions")["h"]
-            margin = until(lambda: p.get("user-data/osc/margins/b"), lambda b: b and b > 0)
-            panel_top = (1 - margin) * height
+            until(lambda: p.get("user-data/osc/margins/b"), lambda b: b and b > 0)
             path = "user-data/native-hover/geometry/"
             until(lambda: p.get(path + "words"), bool)
             for scale in (1, 0.8, 1.35):
                 p.command("set_property", "sub-scale", scale)
                 until(lambda: p.get(path + "font_size"),
                       lambda size: size and abs(size - p.get("sub-font-size")*height/720*scale) < 0.1)
-                until(lambda: p.get(path + "caption_rect/y1"), lambda y: y and y < panel_top - 6)
+                rect = p.get(path + "caption_rect")
+                ui, _ = self.read_ui(p)
+                self.assertEqual(p.get("sub-margin-y-offset"), 0)
+                self.assertLess(rect["y1"], ui["seek_top"])
+                self.assertTrue(rect["y1"] < ui["buttons_top"] or rect["y0"] > ui["buttons_bottom"])
+
+    def test_three_line_caption_keeps_its_position_in_a_compact_player(self):
+        self.observe_ui()
+        sub = self.work / "Three lines.srt"
+        text = "The last train\nleaves the station\nat midnight."
+        sub.write_text(f"1\n00:00:01,000 --> 00:00:11,000\n{text}\n", encoding="utf-8")
+        with player(self.work, self.media, "--geometry=480x270+8000+8000") as p:
+            p.command("sub-add", str(sub), "select")
+            p.seek(3)
+            p.expect("sub-text", text)
+            p.key("TAB")
+            until(lambda: p.get("user-data/osc/margins/b"), lambda b: b and b > 0)
+            before, _ = self.read_ui(p)
+            p.key("Ctrl+i")
+            rect = until(lambda: p.get("user-data/native-hover/geometry/caption_rect"), bool)
+            after, _ = self.read_ui(p)
+            for ui in (before, after):
+                self.assertLess(ui["buttons_bottom"], rect["y0"])
+                self.assertLess(rect["y1"], ui["seek_top"])
+            self.assertEqual(p.get("sub-margin-y-offset"), 0)
+
+    def test_translation_tooltip_clears_pinned_controls_above_the_captions(self):
+        self.observe_ui()
+        with player(self.work, self.media, "--geometry=480x270+8000+8000",
+                    f"--script-opts-append=native-subtitle-hover-curl_bin={self.work / 'missing-curl.exe'}") as p:
+            p.seek(3)
+            p.key("Ctrl+i")
+            p.key("TAB")
+            until(lambda: p.get("user-data/osc/margins/b"), lambda b: b and b > 0)
+            p.point_at("train")
+            state = "user-data/native-hover/"
+            p.expect(state + "status", "unavailable")
+            ui, _ = self.read_ui(p)
+            tip = until(lambda: p.get(state + "geometry/tooltip_rect"), bool)
+            self.assertLess(tip["y1"], ui["buttons_top"])
+            self.assertLess(tip["y1"], p.get(state + "geometry/caption_rect/y0"))
 
     def test_hover_second_line_keeps_both_lines_readable(self):
         text = "We can take the night train.\nDo you have your ticket?"
@@ -769,6 +830,221 @@ end)
                 p.expect(state + "pause_on_hover", value)
             self.assertFalse(p.get(state + "enabled"))
             self.assertTrue(p.get("pause"))
+
+    def test_translation_keeps_subtitles_in_place_when_toggled_and_hovered(self):
+        with player(self.work, self.media, "--script-opts-append=native-subtitle-hover-debounce=10") as p:
+            p.seek(3)
+            p.command("mouse", 480, 270)
+            p.expect("sub-margin-y-offset", 0)
+            p.key("Ctrl+i")
+            state = "user-data/native-hover/"
+            until(lambda: p.get(state + "geometry/words"), bool)
+            time.sleep(0.2)
+            self.assertEqual(p.get("sub-margin-y-offset"), 0)
+            p.point_at("train")
+            p.expect(state + "word", "train")
+            time.sleep(0.25)
+            self.assertEqual(p.get("sub-margin-y-offset"), 0)
+            self.assertEqual(p.get(state + "word"), "train")
+            p.key("Ctrl+i")
+            p.expect(state + "enabled", False)
+            self.assertEqual(p.get("sub-margin-y-offset"), 0)
+
+    def test_prefetch_warms_unique_words_and_leaves_the_sentence_for_f5(self):
+        if not args.online:
+            self.skipTest("Use --online to prefetch synthetic words")
+        example = self.work / "lookup.srt"
+        example.write_text("1\n00:00:01,000 --> 00:00:10,000\ntrain train morning\n", encoding="utf-8")
+        with player(self.work, self.media, "--script-opts-append=native-subtitle-hover-debounce=10",
+                    "--script-opts-append=native-subtitle-hover-prefetch=yes") as p:
+            state = "user-data/native-hover/"
+            p.command("sub-add", str(example), "select")
+            p.seek(3)
+            p.expect("sub-text", "train train morning")
+            self.assertEqual(p.get(state + "request_count"), 0)
+            p.key("Ctrl+i")
+            p.expect(state + "request_count", 2)
+            until(lambda: p.get(state + "prefetch_pending"), lambda n: n == 0, 12)
+            self.assertEqual(p.get(state + "word"), "")
+            self.assertFalse(p.get(state + "translation"))
+            for word, meaning in [("train", "поезд"), ("morning", "утро")]:
+                p.point_at(word)
+                p.expect(state + "word", word)
+                self.assertIn(meaning, p.get(state + "translation").lower())
+                self.assertEqual(p.get(state + "request_count"), 2)
+            p.key("F5")
+            p.expect(state + "mode", "line")
+            until(lambda: p.get(state + "translation"), bool, 12)
+            self.assertEqual(p.get(state + "request_count"), 3)
+
+    def test_profile_prefetches_new_cues_without_selecting_words_under_a_parked_pointer(self):
+        if not args.online:
+            self.skipTest("Use --online to exercise the profile during playback")
+        sub = self.work / "Changing lines.srt"
+        sub.write_text("1\n00:00:01,000 --> 00:00:02,000\ntrain\n\n"
+                       "2\n00:00:02,200 --> 00:00:18,000\ntrain station\n", encoding="utf-8")
+        with player(self.work, self.media, profile_defaults=True) as p:
+            state = "user-data/native-hover/"
+            p.command("sub-add", str(sub), "select")
+            p.seek(1.5)
+            p.expect("sub-text", "train")
+            self.assertFalse(p.get(state + "enabled"))
+            self.assertEqual(p.get(state + "request_count"), 0)
+            p.key("Ctrl+i")
+            p.expect(state + "request_count", 1)
+            until(lambda: p.get(state + "prefetch_pending"), lambda n: n == 0, 10)
+            p.point_at("train")
+            p.expect(state + "word", "train")
+            p.command("set_property", "pause", False)
+            p.expect("sub-text", "train station")
+            p.expect(state + "request_count", 2)
+            until(lambda: p.get(state + "prefetch_pending"), lambda n: n == 0, 10)
+            self.assertFalse(p.get("pause"))
+            self.assertEqual(p.get(state + "word"), "")
+            self.assertFalse(p.get(state + "translation"))
+            p.point_at("station")
+            p.expect(state + "word", "station")
+            self.assertTrue(p.get(state + "translation"))
+            self.assertEqual(p.get(state + "request_count"), 2)
+
+    def test_hover_joins_a_pending_word_instead_of_waiting_or_requesting_it_twice(self):
+        if not args.online:
+            self.skipTest("Use --online to translate a synthetic word")
+        example = self.work / "joining.srt"
+        example.write_text("1\n00:00:01,000 --> 00:00:10,000\ntrain train\n", encoding="utf-8")
+        with player(self.work, self.media, "--script-opts-append=native-subtitle-hover-debounce=10",
+                    "--script-opts-append=native-subtitle-hover-prefetch=yes") as p:
+            state = "user-data/native-hover/"
+            p.command("sub-add", str(example), "select")
+            p.seek(3)
+            p.key("Ctrl+i")
+            p.expect(state + "request_count", 1)
+            p.point_at("train")
+            p.expect(state + "word", "train")
+            self.assertNotEqual(p.get(state + "status"), "waiting")
+            text = until(lambda: p.get(state + "translation"), bool, 10)
+            self.assertIn("поезд", text.lower())
+            self.assertEqual(p.get(state + "request_count"), 1)
+
+    def test_prefetch_stops_when_subtitles_disappear_or_lookup_is_disabled(self):
+        if not args.online:
+            self.skipTest("Use --online to start and cancel synthetic word requests")
+        with player(self.work, self.media, "--script-opts-append=native-subtitle-hover-prefetch=yes") as p:
+            state = "user-data/native-hover/"
+            p.seek(3)
+            p.key("Ctrl+i")
+            until(lambda: p.get(state + "prefetch_pending"), lambda n: n and n > 2)
+            p.command("set_property", "sub-visibility", False)
+            until(lambda: p.get(state + "geometry/words"), lambda w: not w)
+            self.assertEqual(p.get(state + "prefetch_pending"), 0)
+            before = p.get(state + "request_count")
+            p.command("set_property", "sub-visibility", True)
+            until(lambda: p.get(state + "request_count"), lambda n: n > before)
+            p.key("Ctrl+i")
+            p.expect(state + "enabled", False)
+            self.assertEqual(p.get(state + "prefetch_pending"), 0)
+            count = p.get(state + "request_count")
+            time.sleep(0.8)
+            self.assertEqual(p.get(state + "request_count"), count)
+            self.assertFalse(p.get(state + "translation"))
+
+    def test_failed_prefetch_backs_off_quietly_and_still_allows_a_manual_retry(self):
+        with player(self.work, self.media, "--script-opts-append=native-subtitle-hover-prefetch=yes",
+                    "--script-opts-append=native-subtitle-hover-prefetch_concurrency=1",
+                    f"--script-opts-append=native-subtitle-hover-curl_bin={self.work / 'missing-curl.exe'}") as p:
+            state = "user-data/native-hover/"
+            p.seek(3)
+            p.key("Ctrl+i")
+            until(lambda: p.get(state + "request_count"), bool)
+            p.expect(state + "prefetch_pending", 0)
+            count = p.get(state + "request_count")
+            self.assertEqual(count, 1)
+            self.assertEqual(p.get(state + "status"), "ready")
+            self.assertFalse(p.get(state + "geometry/tooltip_rect"))
+            p.seek(6.3)
+            p.expect("sub-text", "The train arrives in the morning.")
+            p.point_at("train")
+            p.expect(state + "status", "unavailable")
+            self.assertEqual(p.get(state + "request_count"), count + 1)
+
+    def test_bottom_panel_and_seek_preview_leave_the_subtitle_margin_unchanged(self):
+        self.observe_ui()
+        with player(self.work, self.media) as p:
+            p.seek(3)
+            p.command("mouse", 480, 270)
+            p.expect("sub-margin-y-offset", 0)
+            p.command("mouse", 480, 538)
+            until(lambda: self.read_ui(p)[1], lambda labels: any(t in ("24", "25") for *_, t in labels))
+            self.assertEqual(p.get("sub-margin-y-offset"), 0)
+            p.command("mouse", 480, 270)
+            p.key("TAB")
+            labels = until(lambda: self.read_ui(p)[1], lambda items: any(t == "play_arrow" for *_, t in items))
+            self.assertEqual(p.get("sub-margin-y-offset"), 0)
+            x, y = next((x, y) for x, y, _, t in labels if t == "play_arrow")
+            p.command("mouse", round(x), round(y))
+            labels = until(lambda: self.read_ui(p)[1], lambda items: any(t == "Продолжить" for *_, t in items))
+            _, y, size, _ = next(item for item in labels if item[3] == "Продолжить")
+            caption_top = 540 - (p.get("sub-margin-y") + p.get("sub-font-size")) * 540 / 720
+            self.assertLess(y + size * 0.7, caption_top)
+
+    def test_opensubtitles_is_available_in_the_track_menu_and_by_shortcut(self):
+        self.observe_ui()
+        with player(self.work, self.media) as p:
+            p.seek(3)
+            p.key("F4")
+            p.menu("sub")
+            until(lambda: self.read_ui(p)[1], lambda labels: any("OpenSubtitles" in t for *_, t in labels))
+            p.key("ESC")
+            p.menu(None)
+            p.key("Ctrl+F4")
+            p.menu("download-subtitles")
+            until(lambda: self.read_ui(p)[1], lambda labels: any("WithOpenSubtitles" in t for *_, t in labels))
+            p.key("ESC")
+            p.menu(None)
+            self.assertTrue(p.get("pause"))
+            self.assertEqual(p.get("sid"), 1)
+
+    def test_opensubtitles_search_finds_tracks_without_downloading_on_open(self):
+        provider = args.tools / "uosc"
+        if not args.online or not (provider / "ziggy-windows.exe").is_file():
+            self.skipTest("Use --online with the OpenSubtitles helper installed")
+        self.observe_ui()
+        dest = self.config / "tools/uosc"
+        dest.mkdir()
+        self.addCleanup(dest.rmdir)
+        for name in ("main.lua", "ziggy-windows.exe"):
+            shutil.copyfile(provider / name, dest / name)
+            self.addCleanup((dest / name).unlink)
+        clip = self.work / "Sintel.1080p.WEB-DL.x264.mkv"
+        shutil.copyfile(self.media, clip)
+        with player(self.work, clip) as p:
+            p.seek(3)
+            p.key("F4")
+            p.menu("sub")
+            p.key("UP")
+            p.key("ENTER")
+            p.menu("download-subtitles")
+            until(lambda: self.read_ui(p)[1],
+                  lambda labels: any(t in ("EN", "RU") for *_, t in labels), 15)
+            self.assertEqual(p.get("sid"), 1)
+            self.assertTrue(p.get("pause"))
+            self.assertEqual(len([t for t in p.get("track-list") if t["type"] == "sub"]), 2)
+            p.key("ESC")
+            p.menu(None)
+
+    def test_prefetch_skips_numeric_captions(self):
+        example = self.work / "numbers.srt"
+        example.write_text("1\n00:00:01,000 --> 00:00:10,000\n123 456 789\n", encoding="utf-8")
+        with player(self.work, self.media, "--script-opts-append=native-subtitle-hover-prefetch=yes",
+                    f"--script-opts-append=native-subtitle-hover-curl_bin={self.work / 'missing-curl.exe'}") as p:
+            state = "user-data/native-hover/"
+            p.command("sub-add", str(example), "select")
+            p.seek(3)
+            p.key("Ctrl+i")
+            until(lambda: p.get(state + "geometry/words"), bool)
+            time.sleep(0.2)
+            self.assertEqual(p.get(state + "request_count"), 0)
+            self.assertFalse(p.get(state + "word"))
 
     def test_hover_does_not_follow_new_cues_under_a_parked_pointer(self):
         with player(self.work, self.media) as p:
@@ -1076,6 +1352,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("mpv", type=Path)
     cli.add_argument("--tools", type=Path, default=Path(os.environ["APPDATA"]) / "mpv/tools")
-    cli.add_argument("--online", action="store_true", help="Translate synthetic words and a test cue via Google")
+    cli.add_argument("--online", action="store_true",
+                     help="Translate synthetic subtitles via Google and search OpenSubtitles if installed")
     args, remaining = cli.parse_known_args()
     unittest.main(argv=[__file__, *remaining], verbosity=2)

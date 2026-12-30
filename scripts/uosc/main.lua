@@ -102,6 +102,7 @@ defaults = {
 	chapter_ranges = 'openings:30abf964,endings:30abf964,ads:c54e4e80',
 	chapter_range_patterns = 'openings:オープニング;endings:エンディング',
 	languages = 'slang,en',
+	subtitle_languages = 'en,ru',
 	disable_elements = '',
 }
 options = table_copy(defaults)
@@ -438,6 +439,31 @@ require('lib/menus')
 
 --[[ STATE UPDATERS ]]
 
+-- Fit the footer to mpv's bottom margin without ever moving the subtitles.
+-- Keep the layout stable between cues. A short window can fit just the
+-- seek bar below the text, so its buttons sit above three lines of dialogue.
+local function footer_layout(height)
+	local layout = {}
+	if mp.get_property_number('sid', 0) <= 0 or not mp.get_property_bool('sub-visibility')
+		or mp.get_property('sub-align-y') ~= 'bottom' then return layout end
+	local unit = height / 720 * mp.get_property_number('sub-scale', 1)
+	local margin = mp.get_property_number('sub-margin-y', 34) + mp.get_property_number('sub-margin-y-offset', 0)
+	local dim = mp.get_property_native('osd-dimensions', {})
+	local video_height = height - (dim.mt or 0) - (dim.mb or 0)
+	local gap = margin * unit + (100 - mp.get_property_number('sub-pos', 100)) * video_height / 100
+	local room = math.floor(gap) - 3 - round(options.timeline_border * state.scale)
+	if room >= 36 then
+		layout.buttons = math.min(round(options.controls_size * state.scale), round(room * 0.52))
+		layout.spacing = math.min(round(options.controls_margin * state.scale), math.floor(room * 0.08))
+		layout.timeline = room - layout.buttons - layout.spacing
+	else
+		layout.timeline = math.max(10, room)
+		local line = mp.get_property_number('sub-font-size', 38) * 1.15 + mp.get_property_number('sub-line-spacing', 0)
+		layout.buttons_bottom = math.floor(height - gap - 3 * line * unit - 5)
+	end
+	return layout
+end
+
 function update_display_dimensions()
 	state.scale = (state.hidpi_scale or 1) * (state.fullormaxed and options.scale_fullscreen or options.scale)
 	local real_width, real_height = mp.get_osd_size()
@@ -445,6 +471,7 @@ function update_display_dimensions()
 	-- Fit the whole panel to the window, including when word lookup is toggled.
 	state.scale = math.min(state.scale, math.max(0.86, math.min(real_height / 288, real_width / 420)))
 	state.radius = round(options.border_radius * state.scale)
+	state.footer = footer_layout(real_height)
 	display.bx, display.width, display.by, display.height = real_width, real_width, real_height, real_height
 	display.initialized = true
 	-- A second text track normally sits against the top edge. Move the UI,
@@ -506,21 +533,7 @@ function update_margins()
 		return element and element.enabled and (element:is_persistent() or element.min_visibility > 0.5)
 	end
 	local timeline, top_bar, controls, volume = Elements.timeline, Elements.top_bar, Elements.controls, Elements.volume
-	-- Reserve space above the panel. Keep captions stationary during word lookup.
-	local offset = 0
-	if not Elements.menu and state.has_sub and controls and controls.enabled and state.sub_margin and state.sub_alignment == 'bottom'
-		and (state.translating or controls:get_visibility() > 0.15
-			or (timeline and timeline:get_visibility() > 0.15)) then
-		-- Leave one tooltip row above the buttons, even before the cursor
-		-- reaches a button. Hovering between them must not move the text.
-		local panel_height = math.min(display.height - controls.ay + controls.label_space, display.height * 0.46)
-		local unit = display.height / 720 * math.max(0.1, state.sub_scale or 1)
-		offset = math.max(0, math.ceil(panel_height / unit) - state.sub_margin)
-	end
-	if offset ~= state.sub_offset then
-		state.sub_offset = offset
-		mp.set_property_number('sub-margin-y-offset', offset)
-	end
+
 	-- margins are normalized to window size
 	local left, right, top, bottom = 0, 0, (state.secondary_space or 0) / display.height, 0
 
@@ -726,13 +739,15 @@ mp.observe_property('chapter-list', 'native', function(_, chapters)
 	Elements:trigger('dispositions')
 end)
 mp.observe_property('border', 'bool', create_state_setter('border'))
-mp.observe_property('sub-margin-y', 'number', create_state_setter('sub_margin', update_margins))
-mp.observe_property('sub-scale', 'number', create_state_setter('sub_scale', update_margins))
-for _, prop in ipairs({'secondary-sid', 'secondary-sub-visibility', 'secondary-sub-pos', 'secondary-sub-scale', 'sub-font-size'}) do
+mp.observe_property('sub-margin-y', 'number', create_state_setter('sub_margin', update_display_dimensions))
+mp.observe_property('sub-margin-y-offset', 'number', create_state_setter('sub_offset', update_display_dimensions))
+mp.observe_property('sub-scale', 'number', create_state_setter('sub_scale', update_display_dimensions))
+for _, prop in ipairs({'secondary-sid', 'secondary-sub-visibility', 'secondary-sub-pos', 'secondary-sub-scale',
+	'sub-font-size', 'sub-line-spacing', 'sid', 'sub-visibility', 'sub-pos'}) do
 	mp.observe_property(prop, 'native', update_display_dimensions)
 end
-mp.observe_property('sub-align-y', 'string', create_state_setter('sub_alignment', update_margins))
-mp.observe_property('user-data/native-hover/enabled', 'bool', create_state_setter('translating', update_margins))
+mp.observe_property('sub-align-y', 'string', create_state_setter('sub_alignment', update_display_dimensions))
+mp.observe_property('user-data/native-hover/enabled', 'bool', create_state_setter('translating'))
 mp.observe_property('title-bar', 'bool', create_state_setter('title_bar'))
 mp.observe_property('loop-file', 'native', create_state_setter('loop_file'))
 mp.observe_property('ab-loop-a', 'number', create_state_setter('ab_loop_a'))
@@ -934,6 +949,7 @@ bind_command('keybinds', function()
 		open_command_menu({type = 'keybinds', items = get_keybinds_items(), search_style = 'palette'})
 	end
 end)
+bind_command('download-subtitles', function() require('lib/opensubtitles').open() end)
 bind_command('load-subtitles', create_track_loader_menu_opener({
 	prop = 'sub',
 	title = t('Load subtitles'),
@@ -959,6 +975,7 @@ bind_command('subtitles', create_select_tracklist_type_menu_opener({
 	enable_prop = 'sub-visibility',
 	secondary = {prop = 'secondary-sid', icon = 'vertical_align_top', enable_prop = 'secondary-sub-visibility'},
 	load_command = 'script-binding uosc/load-subtitles',
+	download_command = 'script-binding uosc/download-subtitles',
 }))
 bind_command('audio', create_select_tracklist_type_menu_opener({
 	title = t('Audio'), type = 'audio', prop = 'aid', load_command = 'script-binding uosc/load-audio',

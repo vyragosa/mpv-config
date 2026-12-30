@@ -8,11 +8,11 @@ subtitle translation on hover, searchable bookmarks and Anki flashcards.
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/player.jpg">
-    <img src="docs/seek.gif" width="800" alt="mpv shows the playback controls, previews a lakeside scene on the timeline and returns to the train with Ctrl+Z.">
+    <img src="docs/seek.gif" width="960" alt="The pointer moves from the translation of dawn to a preview of the lake on the timeline. The subtitle stays in place.">
   </picture>
 </p>
 
-Hover to preview a scene. Click to seek, then press **Ctrl+Z** to go back. [Player screenshot](docs/player.jpg)
+Hover over *dawn* to see the translation, then over the timeline to preview the lake. [Player screenshot](docs/player.jpg)
 
 ## Standalone plugins
 
@@ -45,8 +45,9 @@ to find a section or command.
 | Ctrl+P | Show the playlist or current folder. In the file browser, Shift+Enter adds a file to the queue. |
 | Mouse side buttons or `<` / `>` | Open the previous or next file. |
 | F2 / F3 / F4 | Choose a chapter, audio track or subtitle track. |
+| Ctrl+F4 | [Find English or Russian subtitles on OpenSubtitles](#opensubtitles). |
 | Ctrl+I | Toggle word translation. |
-| Alt+I | Toggle pause on hover while translating. Off by default. |
+| Alt+I | Toggle pause on hover while translating. |
 | F5 | Translate the current line when translation is enabled. Press again to dismiss. |
 | Ctrl+F5 / Ctrl+Shift+F5 | Select the next or previous word when translation is enabled. |
 | Esc | Dismiss the translation. |
@@ -79,16 +80,20 @@ Press **F2** for the full chapter list.
 
 ## Subtitle translation
 
-Press **Ctrl+I** and hover over a word for 180 ms. A **⋯** appears if the
-request takes a moment. The translation and alternate meanings appear above
-the subtitles. Press **F8** for shortcuts. If the subtitle changes under a
-stationary pointer, the script waits for you to move it again.
+Press **Ctrl+I** to enable translation. As each subtitle appears, mpv sends
+its words individually to Google Translate. Hover over a word to see the
+cached translation and alternate meanings immediately. If the lookup is
+still running, a **⋯** appears after a short delay. Subtitles stay in place
+when you toggle translation or bring up the playback controls.
+
+A new line under a stationary pointer can load translations in the background.
+Move the pointer to select a word. Press **F8** for shortcuts.
 
 - **Alt+I** toggles pause on hover for this session. With translation enabled,
   point at a subtitle to pause and move off it to resume. A manual pause stays
   in effect. If you resume with Space, the script waits until you leave and
-  return. To enable this by default, set `pause_on_hover=yes` in the
-  [settings file](script-opts/native-subtitle-hover.conf).
+  return. This profile enables pause on hover. Set `pause_on_hover=no` in the
+  [settings file](script-opts/native-subtitle-hover.conf) to start without it.
 - **Ctrl+F5** and **Ctrl+Shift+F5** let you move between words without a mouse.
   **Esc** dismisses the translation. Opening a menu hides the tooltip and keeps
   the selection until the subtitle line or track changes.
@@ -99,16 +104,18 @@ stationary pointer, the script waits for you to move it again.
   a full-line translation. Select a line in **F7** to see its translations
   below the list. Search works offline across restarts and ignores case in
   both Russian and English.
-- **Ctrl+I** turns translation off and cancels the current request. Translation
-  starts off each time you launch mpv. The [settings file](script-opts/native-subtitle-hover.conf)
-  controls the target language, delay and highlight color. Set `show_shortcuts=yes`
-  to show shortcuts beside translations.
+- **Ctrl+I** turns translation off and cancels pending lookups. Translation
+  starts off each time you launch mpv.
 
-The script uses the system `curl.exe` to contact Google Translate. Selecting a
-word sends just that word. The script uses the preceding English word locally
-to rank dictionary results. For example, after *the* it favors a noun over a
-verb. Only F5 or the equivalent command in the subtitles menu sends the entire
-line. Up to 512 results stay in memory for the current session.
+Only **F5** or its equivalent in the subtitles menu sends the entire line.
+To send words only when you select them, set `prefetch=no` in
+[settings](script-opts/native-subtitle-hover.conf). This restores the
+180 ms hover delay. With prefetch enabled, `prefetch_concurrency` limits
+background requests to 1–3 at a time. The default is 3.
+
+The script uses the system `curl.exe` and keeps up to 512 results in memory
+for the current session. The preceding English word helps rank dictionary
+results locally. For example, after *the* the script favors a noun over a verb.
 
 Translation requires text subtitles. Highlights can be offset with heavily
 styled ASS subtitles. PGS and VobSub are image formats and do not provide text.
@@ -118,7 +125,7 @@ styled ASS subtitles. PGS and VobSub are image formats and do not provide text.
 **Ctrl+F9** opens the `mpv` deck. If Anki is closed, mpv tries to launch it
 from the default Windows user installation. Select the Anki profile you want.
 
-1. Enable translation with **Ctrl+I**. Pause with Space or use **Alt+I** to pause on hover.
+1. Enable translation with **Ctrl+I**. Hover to pause, or press Space.
 2. Hover over a word, select it with **Ctrl+F5** or press **F5** for the full line.
 3. Once the translation appears, press **F9** once. You can keep watching.
 
@@ -189,6 +196,21 @@ file. Back it up separately when moving to another computer.
   [mpv.conf](mpv.conf) to change the order. mpv looks for matching files
   such as `Film.ru.srt` alongside `Film.mkv` and in `Subs` and `Subtitles`.
 
+### OpenSubtitles
+
+Press **Ctrl+F4** or choose **OpenSubtitles** in the **F4** track
+menu. For a local video, opening the search sends the file name without the
+folder or extension to OpenSubtitles. For streams, type a title yourself.
+Edit the title and press **Enter** to search again. Change
+`subtitle_languages=en,ru` in [uosc.conf](script-opts/uosc.conf) to choose
+other languages.
+
+Click a result or select it and press **Enter** to download and activate
+that track. Repeating the selection reuses the file in
+`%APPDATA%\mpv\subtitles\OpenSubtitles`. The profile excludes downloaded
+files from Git and leaves them in place on updates. On a new installation,
+include [`-WithOpenSubtitles`](#installation-and-restore).
+
 ## What runs during playback
 
 [uosc](https://github.com/tomasklaen/uosc) provides the interface and navigation.
@@ -213,18 +235,23 @@ To install just the profile, run the following command.
 .\install.ps1
 ```
 
-To include subtitle sync and player updates, supply the path to your existing
-x86_64 mpv installation.
+To include OpenSubtitles, subtitle sync and player updates, supply the path
+to your existing x86_64 mpv installation.
 
 ```powershell
-.\install.ps1 -WithSubtitleSync -PlayerDir D:\utils\mpv
+.\install.ps1 -WithOpenSubtitles -WithSubtitleSync -PlayerDir D:\utils\mpv
 ```
 
-Either switch works on its own. `-WithSubtitleSync` downloads FFmpeg and
-ffsubsync, verifies SHA-256 checksums for the archives and executables, and
-installs them in `tools` (about 129 MiB). FFmpeg also helps create Anki cards.
-`-PlayerDir` enables player updates and backs up the existing `updater.bat`.
-File associations stay unchanged.
+You can use each switch independently. The installer verifies SHA-256
+checksums for the downloaded archives and extracted files.
+
+- `-WithOpenSubtitles` installs the [uosc 5.13.0](https://github.com/tomasklaen/uosc/releases/tag/5.13.0)
+  Windows helper and its application settings in `tools\uosc`. The helper runs
+  only when you use OpenSubtitles.
+- `-WithSubtitleSync` installs FFmpeg and ffsubsync in `tools` (about 129 MiB).
+  FFmpeg also helps create Anki cards.
+- `-PlayerDir` enables player updates and backs up the existing `updater.bat`.
+  File associations stay unchanged.
 
 The installer copies the snapshot to `%APPDATA%\mpv`. It backs up replaced
 files in `.sync-backups` next to the installer and leaves unrelated files alone.
@@ -276,10 +303,11 @@ git diff --stat
   controls, small windows, menu search, thumbnails, replay, seek undo, bookmarks
   and all three sync methods. It requires a local Windows speech voice, FFmpeg
   and ffsubsync in `tools`. Use `--tools` for another location. The offline
-  checks cover word positions, pause on hover, manual playback controls and
-  an unavailable translation service.
-  `--online` adds Google translation requests for test words and a sentence,
-  cache checks and searches by saved translation.
+  checks cover subtitle positions, compact controls, pause on hover, manual
+  playback and unavailable services. `--online` adds Google translation for
+  synthetic subtitles, word caching, cancellation and bookmark search.
+  With the uosc helper installed it also searches for *Sintel* on OpenSubtitles
+  without downloading any tracks.
 - `anki_integration.py` launches Anki Desktop with a copy of AnkiConnect in
   a separate temporary directory. It checks the collection path and isolated
   port before sending commands. With `--online` it tests word and sentence

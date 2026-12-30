@@ -2,7 +2,8 @@
 param(
     [string]$ConfigDir = (Join-Path $env:APPDATA 'mpv'),
     [string]$PlayerDir,
-    [switch]$WithSubtitleSync
+    [switch]$WithSubtitleSync,
+    [switch]$WithOpenSubtitles
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,30 +30,33 @@ function Copy-MpvFile([string]$Source, [string]$RelativePath, [switch]$Player) {
     Copy-Item -LiteralPath $Source -Destination $dest -Force
 }
 
-function Install-SubtitleTool($Url, $Member, $ArchiveHash, $FileHash) {
-    $exe = Split-Path -Leaf $Member
-    $dest = Join-Path $ConfigDir "tools\$exe"
-    if ((Test-Path -LiteralPath $dest -PathType Leaf) -and
-        (Get-FileHash -LiteralPath $dest).Hash -eq $FileHash) { return }
+function Install-SubtitleTools($Url, $ArchiveHash, $Members, $Folder = 'tools') {
+    $missing = foreach ($member in $Members.Keys) {
+        $dest = Join-Path $ConfigDir (Join-Path $Folder (Split-Path -Leaf $member))
+        if (!(Test-Path -LiteralPath $dest -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $dest).Hash -ne $Members[$member]) { $member }
+    }
+    if (!$missing) { return }
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('mpv-' + [guid]::NewGuid())
     [IO.Directory]::CreateDirectory($temp) | Out-Null
+    $archive = Join-Path $temp 'download'
     try {
-        $archive = Join-Path $temp 'download'
-        $file = Join-Path $temp $exe
         & "$env:SystemRoot\System32\curl.exe" --disable -fsSL --retry 2 --max-time 300 -o $archive $Url
         if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $archive).Hash -ne $ArchiveHash) {
-            throw "Download or checksum failed for $exe"
+            throw "Download or checksum failed for $Url"
         }
-        $skip = ($Member.Split('/').Length - 1)
-        & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $temp --strip-components $skip $Member
-        if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $file).Hash -ne $FileHash) {
-            throw "Extraction or checksum failed for $exe"
+        foreach ($member in $missing) {
+            $name = Split-Path -Leaf $member
+            $file = Join-Path $temp $name
+            $skip = $member.Split('/').Length - 1
+            & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $temp --strip-components $skip $member
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $file).Hash -ne $Members[$member]) {
+                throw "Extraction or checksum failed for $name"
+            }
+            Copy-MpvFile $file (Join-Path $Folder $name)
         }
-        Copy-MpvFile $file "tools\$exe"
     } finally {
-        foreach ($path in @($archive, $file)) {
-            if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
-        }
+        foreach ($file in (Get-ChildItem -LiteralPath $temp -File)) { Remove-Item -LiteralPath $file.FullName }
         [IO.Directory]::Delete($temp)
     }
 }
@@ -79,19 +83,28 @@ if ($PlayerDir) {
     Write-Output "Update support: $PlayerDir"
 }
 
+if ($WithOpenSubtitles) {
+    # Keep uosc's original application settings and Windows helper together, outside the snapshot.
+    Install-SubtitleTools -Url 'https://github.com/tomasklaen/uosc/releases/download/5.13.0/uosc.zip' `
+        -ArchiveHash '4be9da3289285300fa374496c3f1bfd7bb20ac08e890d25bd5a06b28eebe4882' `
+        -Folder 'tools\uosc' -Members @{
+            'scripts/uosc/main.lua' = 'bf97dcde4f1b8bd74a5e1c672a436a5584b5db2dc9413ab5585745afd9e1dd8d'
+            'scripts/uosc/bin/ziggy-windows.exe' = 'ab76a5a059ef0aef0f54dc317e31eae25cc5b7e3840f81cbf98b1ab07a96f636'
+        }
+    Write-Output 'OpenSubtitles search ready.'
+}
+
 if ($WithSubtitleSync) {
     [IO.Directory]::CreateDirectory((Join-Path $ConfigDir 'retimed-subtitles')) | Out-Null
     $ffmpeg = Join-Path $ConfigDir 'tools\ffmpeg.exe'
     if (!(Test-Path -LiteralPath $ffmpeg) -or (Get-Item -LiteralPath $ffmpeg).LastWriteTimeUtc.ToString('yyyyMMdd') -le '20261210') {
-        Install-SubtitleTool -Url 'https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/ffmpeg-x86_64-git-a08586ab6.7z' `
-            -Member 'ffmpeg.exe' `
+        Install-SubtitleTools -Url 'https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/ffmpeg-x86_64-git-a08586ab6.7z' `
             -ArchiveHash '88538a10a86184e29afbeae821af0939fef3bcbd4e704c018876a3c2d24a8cee' `
-            -FileHash 'deb13419085b6467d2dc8893313acb50b4dcbad79b1528ae53c9ae9f811d9e51'
+            -Members @{'ffmpeg.exe' = 'deb13419085b6467d2dc8893313acb50b4dcbad79b1528ae53c9ae9f811d9e51'}
     }
-    Install-SubtitleTool -Url 'https://github.com/smacke/ffsubsync/releases/download/0.5.1/windows-x86_64.zip' `
-        -Member 'ffsubsync.exe' `
+    Install-SubtitleTools -Url 'https://github.com/smacke/ffsubsync/releases/download/0.5.1/windows-x86_64.zip' `
         -ArchiveHash 'fa97d6923bb3444e61fb2d01ff649089f733798e01939bd5fa4c25a409323683' `
-        -FileHash '91b2ab217e0269b2418e56679c7f4cb2bd33bd563cd304ff998c25e7218c857e'
+        -Members @{'ffsubsync.exe' = '91b2ab217e0269b2418e56679c7f4cb2bd33bd563cd304ff998c25e7218c857e'}
     Write-Output 'Subtitle tools ready.'
 }
 if (Test-Path -LiteralPath $backup) { Write-Output "Previous files: $backup" }

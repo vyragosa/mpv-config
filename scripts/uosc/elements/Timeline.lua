@@ -1,5 +1,5 @@
 -- Based on uosc 5.13.0 (https://github.com/tomasklaen/uosc), LGPL 2.1.
--- Modified by vyragosa, 2026-12-29: bookmark markers and subtitle-aware previews.
+-- Modified by vyragosa on 2026-12-30 for bookmarks, previews and fixed subtitle positions.
 local Element = require('elements/Element')
 
 ---@class Timeline : Element
@@ -76,11 +76,11 @@ function Timeline:get_is_hovered() return self.enabled and self.is_hovered end
 
 function Timeline:update_dimensions()
 	self.preview_bounds = nil
-	self.size = round(options.timeline_size * state.scale)
+	self.size = math.min(round(options.timeline_size * state.scale), state.footer and state.footer.timeline or math.huge)
 	self.top_border = round(options.timeline_border * state.scale)
 	self.line_width = round(options.timeline_line_width * state.scale)
 	self.progress_line_width = round(options.progress_line_width * state.scale)
-	self.font_size = math.floor(math.min((self.size + 60 * state.scale) * 0.2, self.size * 0.96) * options.font_scale)
+	self.font_size = math.floor(math.min((self.size + 60 * state.scale) * 0.2, self.size * 0.78) * options.font_scale)
 	local window_border_size = Elements:v('window_border', 'size', 0)
 	self.ax = window_border_size
 	self.ay = display.height - window_border_size - self.size - self.top_border
@@ -641,7 +641,9 @@ function Timeline:render()
 	local hovered_bookmark
 	if visibility > 0 and state.bookmarks and #state.bookmarks > 0 then
 		local radius = math.min(size / 3, 10 * state.scale)
-		local y, nearest = fby - radius, radius * radius
+		-- The icon shrinks with the bar. Keep the target easy to hit inside the bar.
+		local hit_radius = math.max(radius, 8 * state.scale)
+		local y, nearest = fby - radius, hit_radius * hit_radius
 		for _, entry in ipairs(state.bookmarks) do
 			if entry.time <= state.duration then
 				local x = clamp(bax + radius, t2x(entry.time), bbx - radius)
@@ -650,7 +652,7 @@ function Timeline:render()
 				local tick = near_time(x - radius, x + radius)
 				local dy = tick and math.min(0, cursor.y - y) or cursor.y - y
 				local d = (cursor.x - x)^2 + dy^2
-				if not self.pressed and d <= nearest then
+				if not self.pressed and cursor.y >= fay and cursor.y <= fby and d <= nearest then
 					nearest, hovered_bookmark = d, entry
 				end
 				if tick then

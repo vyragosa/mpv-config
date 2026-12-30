@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-30 to keep the subtitle area clear during lookup.
 local Elements = {_all = {}}
 
 ---@param element Element
@@ -36,13 +37,20 @@ function Elements:update_proximities()
 	local mouse_leave_elements = {}
 	local mouse_enter_elements = {}
 
+	-- Let the pointer reach a subtitle before revealing the controls below it.
+	-- Tab, dragging and an already open panel keep their normal behavior.
+	local caption = state.translating and state.sub_alignment == 'bottom'
+		and not (self.timeline and self.timeline.pressed) and not self:v('speed', 'dragging')
+		and mp.get_property_native('user-data/native-hover/geometry/caption_rect')
+	local reading = caption and cursor.y >= caption.y0 - 3 and cursor.y <= math.min(caption.y1 + 3, display.height - 2)
+
 	-- Calculates proximities for all elements
 	for _, element in self:ipairs() do
 		if element.enabled then
 			local previous_proximity_raw = element.proximity_raw
 
-			-- If curtain is open, we disable all elements set to rendered below it
-			if not element.ignores_curtain and element.render_order < curtain_render_order then
+			local panel = element == self.controls or element == self.timeline or element.anchor_id == 'controls'
+			if (reading and panel) or (not element.ignores_curtain and element.render_order < curtain_render_order) then
 				element:reset_proximity()
 			else
 				element:update_proximity()

@@ -27,8 +27,8 @@ The SHA-256 of `uosc.zip` is
 
 The profile includes the Lua modules, Russian dictionary and two fonts from
 the release. It extends the Russian labels and uses the mpv 0.42 clipboard.
-The profile omits the ziggy binaries, online subtitle downloader, uosc
-self-updater and commands that delete media files.
+The snapshot omits binaries, the uosc self-updater and commands that delete
+media files.
 
 - `main.lua` builds the menu from `input.conf` and adds shortcut help on F8.
   The controller redraw rate is capped at 60 Hz on high-refresh displays.
@@ -39,9 +39,17 @@ self-updater and commands that delete media files.
   commands and bookmarks.
 - The December 2026 interface changes keep play and pause available in narrow
   windows, shorten long labels, use complete menu rows and move actions inside
-  the menu when space is tight. The panel reserves space for subtitles and
-  tooltips. Timeline previews move away from subtitles and translations, and
-  markers near the time labels use a small tick.
+  the menu when space is tight. The controls fit around the subtitle area
+  without changing mpv's subtitle position. Timeline previews and button labels
+  avoid translations and subtitles. Markers near the time labels use a small tick.
+- The [OpenSubtitles module](scripts/uosc/lib/opensubtitles.lua) adapts the
+  [uosc downloader](https://github.com/tomasklaen/uosc/blob/5.13.0/src/uosc/lib/menus.lua)
+  for Ctrl+F4 and the subtitle track menu. It searches by title, caches selected
+  tracks by file ID and reuses a loaded track on repeated selection.
+  `install.ps1 -WithOpenSubtitles` extracts `ziggy-windows.exe` and the
+  original `main.lua` from the verified uosc release into `tools/uosc`. The
+  module reads the provider settings from that file without executing it.
+  Both files and downloaded subtitles stay outside the exported snapshot.
 
 ## thumbfast
 
@@ -86,8 +94,10 @@ The installer pins their checksums. Git excludes the executables.
   this profile. It measures word positions only while translation is enabled.
   Its optional pause on hover (Alt+I) works independently of sub-pause and
   resumes playback only if Native Subtitle Hover paused it.
-  Hovering over a word or pressing F5 for a line requests a translation via
-  Google Translate and the system curl. The in-memory cache holds 512 results.
+  While Ctrl+I is on, the script uses the system curl to fetch individual words
+  from Google Translate as each cue appears. Set `prefetch=no` to look up
+  words on demand. Only the F5 command requests a complete line.
+  The in-memory cache holds 512 results.
   The tooltip sits outside the subtitle block. F6 saves the visible translation,
   original line and time. Keyboard selection, menus and flashcards all use the
   same word position. For English, a preceding article or pronoun helps rank

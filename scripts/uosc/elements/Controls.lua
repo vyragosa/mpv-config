@@ -1,4 +1,4 @@
--- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
+-- Modified by vyragosa on 2026-12-30 for the Windows mpv profile.
 local Element = require('elements/Element')
 local Button = require('elements/Button')
 local CycleButton = require('elements/CycleButton')
@@ -301,10 +301,12 @@ end
 
 function Controls:update_dimensions()
 	local window_border = Elements:v('window_border', 'size', 0)
-	local size = round(options.controls_size * state.scale)
+	local footer = state.footer or {}
+	local size = footer.buttons or round(options.controls_size * state.scale)
 	local spacing = round(options.controls_spacing * state.scale)
 	local margin = round(options.controls_margin * state.scale)
 
+	-- Keep the volume slider clear of button labels in a compact window.
 	self.label_space = round(26 * state.scale) + 3
 
 	-- Disable when not enough space
@@ -322,7 +324,7 @@ function Controls:update_dimensions()
 
 	-- Container
 	self.bx = display.width - window_border - margin
-	self.by = Elements:v('timeline', 'ay', display.height - window_border) - margin
+	self.by = footer.buttons_bottom or Elements:v('timeline', 'ay', display.height - window_border) - (footer.spacing or margin)
 	self.ax, self.ay = window_border + margin, self.by - size
 
 	-- Controls

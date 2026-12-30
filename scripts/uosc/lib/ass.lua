@@ -1,3 +1,4 @@
+-- Modified by vyragosa on 2026-12-30 to keep button tooltips off subtitles.
 --[[ ASSDRAW EXTENSIONS ]]
 
 local ass_mt = getmetatable(assdraw.ass_new())
@@ -123,6 +124,9 @@ function ass_mt:tooltip(element, value, opts)
 	if align == 8 or align == 2 then
 		x = clamp(margin + width_half, element.ax + (element.bx - element.ax) / 2, display.width - margin - width_half)
 		y = align == 8 and element.ay - offset - height_half or element.by + offset + height_half
+		if align == 8 and element.anchor_id == 'controls' and Elements.timeline then
+			y = Elements.timeline:preview_bottom(x, width, height, y + height_half) - height_half
+		end
 	else
 		x = align == 6 and element.bx + offset + width_half or element.ax - offset - width_half
 		y = clamp(margin + height_half, element.ay + (element.by - element.ay) / 2, display.height - margin - height_half)

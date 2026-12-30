@@ -1,5 +1,5 @@
 -- Modified by vyragosa on 2026-12-29 for the Windows mpv profile.
--- Modified 2026-12-28 for mpv-config. Local file controls without ziggy.
+-- Modified 2026-12-30 for mpv-config. Local files and on-demand OpenSubtitles search.
 ---@alias OpenCommandMenuOptions {submenu?: string; mouse_nav?: boolean; on_close?: string | string[]}
 ---@param data MenuData
 ---@param opts? OpenCommandMenuOptions
@@ -218,10 +218,10 @@ function create_select_tracklist_type_menu_opener(opts)
 				title = t('Load'),
 				bold = true,
 				value = '{load}',
-				actions = opts.download_command
-					and {{name = 'download', icon = 'language', label = t('Search online')}}
-					or nil,
 			}
+		end
+		if opts.download_command then
+			items[#items + 1] = {title = 'Найти на OpenSubtitles', hint = 'Ctrl+F4', value = '{download}'}
 		end
 		if #items > 0 then
 			items[#items].separator = true
@@ -317,8 +317,8 @@ function create_select_tracklist_type_menu_opener(opts)
 
 	---@param event MenuEventActivate
 	local function handle_activate(event)
-		if event.value == '{load}' then
-			mp.command(event.action == 'download' and opts.download_command or opts.load_command)
+		if event.value == '{load}' or event.value == '{download}' then
+			mp.command(event.value == '{download}' and opts.download_command or opts.load_command)
 		else
 			if snd and (event.action == 'as_secondary' or event.modifiers == 'shift') then
 				local _, snd_track_index = get_props()

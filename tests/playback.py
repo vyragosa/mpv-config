@@ -125,6 +125,12 @@ class Player:
         self.command("mouse", round((box["x0"] + box["x1"]) / 2),
                      round((box["y0"] + box["y1"]) / 2))
 
+    def expect_pause_on_hover(self, word):
+        self.command("set_property", "pause", False)
+        self.expect("pause", False)
+        self.point_at(word)
+        self.expect("pause", True)
+
 
 @contextmanager
 def player(work, media, *options):
@@ -653,6 +659,116 @@ end)
                 tip = p.get(state + "geometry/tooltip_rect")
                 self.assertLess(tip["y1"], rows[0]["y0"])
                 self.assertTrue(p.get("pause"))
+
+    def test_hover_pause_is_opt_in_and_resumes_on_exit(self):
+        with player(self.work, self.media, "--script-opts-append=native-subtitle-hover-debounce=10") as p:
+            state = "user-data/native-hover/"
+            p.seek(2.5)
+            p.key("Ctrl+i")
+            p.command("set_property", "pause", False)
+            p.point_at("train")
+            p.expect(state + "word", "train")
+            until(lambda: p.get("time-pos"), lambda t: t > 2.65)
+
+            # Enabling the switch during a lookup should work without a second mouse movement.
+            p.key("Alt+i")
+            p.expect("pause", True)
+            frozen = p.get("time-pos")
+            p.point_at("arrives")
+            p.expect(state + "word", "arrives")
+            time.sleep(0.2)
+            self.assertEqual(p.get("time-pos"), frozen)
+            p.command("mouse", 100, 100)
+            p.expect("pause", False)
+            until(lambda: p.get("time-pos"), lambda t: t > frozen + 0.1)
+
+    def test_hover_pause_respects_manual_playback_within_the_same_line(self):
+        with player(self.work, self.media, "--script-opts-append=native-subtitle-hover-pause_on_hover=yes",
+                    "--script-opts-append=native-subtitle-hover-debounce=10") as p:
+            state = "user-data/native-hover/"
+            p.seek(2.5)
+            p.key("Ctrl+i")
+            p.point_at("train")
+            p.expect(state + "word", "train")
+            p.command("mouse", 100, 100)
+            p.expect(state + "word", "")
+            self.assertTrue(p.get("pause"))
+
+            p.expect_pause_on_hover("train")
+            p.command("set_property", "pause", False)
+            p.point_at("arrives")
+            p.expect(state + "word", "arrives")
+            until(lambda: p.get("time-pos"), lambda t: t > 2.75)
+            p.command("set_property", "pause", True)
+            p.command("mouse", 100, 100)
+            p.expect(state + "word", "")
+            self.assertTrue(p.get("pause"))
+
+    def test_hover_pause_includes_punctuation_but_excludes_empty_space_beside_a_short_line(self):
+        sub = self.work / "punctuation.srt"
+        sub.write_text("1\n00:00:01,000 --> 00:00:10,000\nA much longer first line\nHi!!!\n", encoding="utf-8")
+        with player(self.work, self.media, "--script-opts-append=native-subtitle-hover-debounce=10") as p:
+            p.command("sub-add", str(sub), "select")
+            p.seek(3)
+            p.key("Ctrl+i")
+            p.key("Alt+i")
+            rows = until(lambda: p.get("user-data/native-hover/geometry/line_rects"), lambda r: r and len(r) == 2)
+            y = round((rows[1]["y0"] + rows[1]["y1"]) / 2)
+            p.expect_pause_on_hover("Hi")
+            frozen = p.get("time-pos")
+            p.command("mouse", int(rows[1]["x1"] - 4), y)
+            p.expect("user-data/native-hover/word", "")
+            time.sleep(0.2)
+            self.assertEqual(p.get("time-pos"), frozen)
+            p.command("mouse", int(rows[0]["x0"] + 4), y)
+            p.expect("pause", False)
+
+    def test_hover_pause_ends_even_when_a_line_translation_is_pinned(self):
+        with player(self.work, self.media,
+                    f"--script-opts-append=native-subtitle-hover-curl_bin={self.work / 'missing-curl.exe'}") as p:
+            p.seek(2.5)
+            p.key("Alt+i")
+            p.key("Ctrl+i")
+            p.expect_pause_on_hover("train")
+            p.key("F5")
+            p.expect("user-data/native-hover/mode", "line")
+            self.assertTrue(p.get("pause"))
+            p.command("mouse", 100, 100)
+            p.expect("pause", False)
+            self.assertEqual(p.get("user-data/native-hover/mode"), "line")
+
+    def test_hover_pause_releases_when_the_hover_is_interrupted(self):
+        for action in (("keypress", "Ctrl+i"), ("keypress", "Alt+i"), ("keypress", "F1"),
+                       ("set_property", "sub-visibility", False), ("set_property", "sid", 2),
+                       ("set_property", "sub-pos", 40), ("seek", 3.5, "absolute+exact"),
+                       ("keypress", "MOUSE_LEAVE")):
+            with self.subTest(action=action), player(
+                self.work, self.media, "--script-opts-append=native-subtitle-hover-debounce=10"
+            ) as p:
+                p.seek(2.5)
+                p.key("Ctrl+i")
+                p.key("Alt+i")
+                p.expect_pause_on_hover("train")
+                p.command(*action)
+                p.expect("pause", False)
+
+    def test_hover_pause_switch_works_in_both_layouts_and_menus_without_enabling_translation(self):
+        with player(self.work, self.media) as p:
+            state = "user-data/native-hover/"
+            p.expect(state + "pause_on_hover", False)
+            for key, value in (("Alt+ш", True), ("Alt+Ш", False), ("Alt+I", True), ("Alt+i", False)):
+                p.key(key)
+                p.expect(state + "pause_on_hover", value)
+            for key, menu, value in (("F8", "quick-help", True), ("F1", "menu", False)):
+                p.key(key)
+                p.menu(menu)
+                for letter in "автопауз":
+                    p.key(letter)
+                p.key("ENTER")
+                p.menu(None)
+                p.expect(state + "pause_on_hover", value)
+            self.assertFalse(p.get(state + "enabled"))
+            self.assertTrue(p.get("pause"))
 
     def test_hover_does_not_follow_new_cues_under_a_parked_pointer(self):
         with player(self.work, self.media) as p:

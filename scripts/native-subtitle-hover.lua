@@ -3,6 +3,7 @@ local mp = require 'mp'
 local utils = require 'mp.utils'
 local options = {
     enabled = false,
+    pause_on_hover = false,
     source_lang = 'auto',
     target_lang = 'ru',
     curl_bin = 'curl.exe',
@@ -65,7 +66,8 @@ local function publish()
             text=hovered.line and translation or hovered.lookup .. ' — ' .. translation})
     end
     mp.set_property_native('user-data/native-hover', {
-        enabled = enabled, status = status, request_count = request_count, note = note,
+        enabled = enabled, pause_on_hover = options.pause_on_hover,
+        status = status, request_count = request_count, note = note,
         mode = hovered and (hovered.line and 'line' or 'word') or '',
         source = hovered and hovered.lookup or '',
         cue_start = hovered and cue_start, cue_track = hovered and cue_track,
@@ -465,13 +467,14 @@ local function translate(target)
     publish()
 end
 
-local function word_at(mouse)
+local function hit_test(mouse)
     if not mouse or not mouse.hover or not finite(mouse.x) or not finite(mouse.y) then return end
     for _, row in ipairs(lines) do
         if contains(row.rect, mouse.x, mouse.y) then
             for _, word in ipairs(row.words) do
-                if word.lookup ~= '' and contains(word.rect, mouse.x, mouse.y) then return word end
+                if word.lookup ~= '' and contains(word.rect, mouse.x, mouse.y) then return word, row end
             end
+            return nil, row
         end
     end
 end
@@ -500,11 +503,30 @@ local function select_target(target, keyboard)
     publish()
 end
 
+-- A manual resume wins until the pointer leaves and re-enters the subtitle.
+local inside_caption, paused_by_hover = false, false
+local function pause_changed(_, paused)
+    if not paused then paused_by_hover = false end
+end
+
+local function update_pause(inside)
+    if inside == inside_caption then return end
+    inside_caption = inside
+    if inside then
+        if mp.get_property_bool('pause') == false then
+            paused_by_hover = mp.set_property_bool('pause', true)
+        end
+    elseif paused_by_hover then
+        paused_by_hover = false
+        mp.set_property_bool('pause', false)
+    end
+end
+
 local function mouse_changed(_, mouse)
-    if not enabled or menu_open or (hovered and hovered.line) then return end
-    if mp.get_property_native('user-data/uosc/menu/type') then return end
-    local word = word_at(mouse)
-    if pinned and not word then return end
+    if not enabled or menu_open or mp.get_property_native('user-data/uosc/menu/type') then return end
+    local word, row = hit_test(mouse)
+    update_pause(options.pause_on_hover and row ~= nil)
+    if (hovered and hovered.line) or (pinned and not word) then return end
     pinned = false
     if hovered == word or (hovered and word and hovered.rect == word.rect) then return end
     select_target(word)
@@ -520,8 +542,13 @@ local function refresh()
     caption, cue_start, cue_track = text, start, track
     menu_open = not not mp.get_property_native('user-data/uosc/menu/type')
     rebuild_geometry()
-    -- A layout change may move a tooltip, but a new cue under a parked
-    -- pointer must never initiate a lookup.
+    -- Layout changes can end an existing hover, but a new cue under a
+    -- parked pointer must never start a lookup or pause playback.
+    local word, row
+    if same_cue and not menu_open and (inside_caption or hovered) then
+        word, row = hit_test(mp.get_property_native('mouse-pos'))
+    end
+    if not row then update_pause(false) end
     if same_cue and hovered then
         -- A menu hides the overlay but keeps the selection for its bookmark
         -- and Anki commands. Never follow the pointer through menu rows.
@@ -533,7 +560,7 @@ local function refresh()
             clear_highlight()
             return publish()
         end
-        local word = pinned and (geometry.words or {})[hovered.index] or word_at(mp.get_property_native('mouse-pos'))
+        if pinned then word = (geometry.words or {})[hovered.index] end
         local rect = hovered.line and geometry.caption_rect or (word and word.index == hovered.index and word.rect)
         if rect then
             hovered.rect = rect
@@ -554,10 +581,17 @@ local function schedule_refresh()
     end
 end
 
+local function reset_caption()
+    update_pause(false)
+    caption, lines, geometry, measurements = '', {}, {}, {}
+    leave_caption()
+end
+
 local function set_enabled(value)
     enabled = value
     menu_open = false
     if enabled then
+        mp.observe_property('pause', 'bool', pause_changed)
         mp.observe_property('mouse-pos', 'native', mouse_changed)
         for _, property in ipairs({
             'sub-text','sub-start','osd-dimensions','sid','sub-font','sub-font-size','sub-scale','sub-pos',
@@ -566,13 +600,27 @@ local function set_enabled(value)
             'sub-italic','sub-spacing','sub-visibility','user-data/uosc/menu/type','user-data/osc/margins',
         }) do mp.observe_property(property, 'native', schedule_refresh) end
     else
+        mp.unobserve_property(pause_changed)
         mp.unobserve_property(mouse_changed)
         mp.unobserve_property(schedule_refresh)
-        caption, lines, geometry, measurements = '', {}, {}, {}
-        leave_caption()
+        reset_caption()
         measure:remove()
     end
 end
+
+mp.register_script_message('native-hover-toggle-pause', function()
+    options.pause_on_hover = not options.pause_on_hover
+    if options.pause_on_hover and enabled and not menu_open then
+        local _, row = hit_test(mp.get_property_native('mouse-pos'))
+        update_pause(row ~= nil)
+    else
+        update_pause(false)
+    end
+    publish()
+    local message = options.pause_on_hover and 'Автопауза включена' or 'Автопауза выключена'
+    if options.pause_on_hover and not enabled then message = message .. '   ·   Ctrl+I для перевода' end
+    mp.osd_message(message, 1.5)
+end)
 
 mp.register_script_message('native-hover-toggle', function()
     set_enabled(not enabled)
@@ -601,11 +649,9 @@ mp.register_script_message('native-hover-line', function()
     end
     select_target({line=true, lookup=text, rect=geometry.caption_rect})
 end)
+mp.register_event('seek', function() update_pause(false) end)
 mp.register_event('end-file', function()
-    if enabled then
-        caption, lines, geometry, measurements = '', {}, {}, {}
-        leave_caption()
-    end
+    if enabled then reset_caption() end
 end)
 if options.enabled then set_enabled(true) end
 publish()

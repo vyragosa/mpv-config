@@ -84,6 +84,8 @@ The installer pins their checksums. Git excludes the executables.
   script accounts for uosc menus, double-clicks, file changes and focus loss.
 - [Native Subtitle Hover](scripts/native-subtitle-hover.lua) was written for
   this profile. It measures word positions only while translation is enabled.
+  Its optional pause on hover (Alt+I) works independently of sub-pause and
+  resumes playback only if Native Subtitle Hover paused it.
   Hovering over a word or pressing F5 for a line requests a translation via
   Google Translate and the system curl. The in-memory cache holds 512 results.
   The tooltip sits outside the subtitle block. F6 saves the visible translation,

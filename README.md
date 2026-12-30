@@ -46,6 +46,7 @@ to find a section or command.
 | Mouse side buttons or `<` / `>` | Open the previous or next file. |
 | F2 / F3 / F4 | Choose a chapter, audio track or subtitle track. |
 | Ctrl+I | Toggle word translation. |
+| Alt+I | Toggle pause on hover while translating. Off by default. |
 | F5 | Translate the current line when translation is enabled. Press again to dismiss. |
 | Ctrl+F5 / Ctrl+Shift+F5 | Select the next or previous word when translation is enabled. |
 | Esc | Dismiss the translation. |
@@ -80,10 +81,14 @@ Press **F2** for the full chapter list.
 
 Press **Ctrl+I** and hover over a word for 180 ms. A **⋯** appears if the
 request takes a moment. The translation and alternate meanings appear above
-the subtitles. Press **F8** for shortcuts. You control when playback pauses.
-If the subtitle changes under a stationary pointer, the script waits for you
-to move it again.
+the subtitles. Press **F8** for shortcuts. If the subtitle changes under a
+stationary pointer, the script waits for you to move it again.
 
+- **Alt+I** toggles pause on hover for this session. With translation enabled,
+  point at a subtitle to pause and move off it to resume. A manual pause stays
+  in effect. If you resume with Space, the script waits until you leave and
+  return. To enable this by default, set `pause_on_hover=yes` in the
+  [settings file](script-opts/native-subtitle-hover.conf).
 - **Ctrl+F5** and **Ctrl+Shift+F5** let you move between words without a mouse.
   **Esc** dismisses the translation. Opening a menu hides the tooltip and keeps
   the selection until the subtitle line or track changes.
@@ -113,7 +118,7 @@ styled ASS subtitles. PGS and VobSub are image formats and do not provide text.
 **Ctrl+F9** opens the `mpv` deck. If Anki is closed, mpv tries to launch it
 from the default Windows user installation. Select the Anki profile you want.
 
-1. Enable translation with **Ctrl+I**. Pause with Space if you want to.
+1. Enable translation with **Ctrl+I**. Pause with Space or use **Alt+I** to pause on hover.
 2. Hover over a word, select it with **Ctrl+F5** or press **F5** for the full line.
 3. Once the translation appears, press **F9** once. You can keep watching.
 
@@ -271,7 +276,8 @@ git diff --stat
   controls, small windows, menu search, thumbnails, replay, seek undo, bookmarks
   and all three sync methods. It requires a local Windows speech voice, FFmpeg
   and ffsubsync in `tools`. Use `--tools` for another location. The offline
-  checks cover word positions and an unavailable translation service.
+  checks cover word positions, pause on hover, manual playback controls and
+  an unavailable translation service.
   `--online` adds Google translation requests for test words and a sentence,
   cache checks and searches by saved translation.
 - `anki_integration.py` launches Anki Desktop with a copy of AnkiConnect in

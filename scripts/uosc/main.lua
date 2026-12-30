@@ -1,4 +1,4 @@
--- Modified 2026-12-28 for mpv-config. Local file controls without ziggy.
+-- Modified 2026-12-30 for mpv-config. Local file controls and subtitle translation shortcuts.
 --[[ uosc | https://github.com/tomasklaen/uosc ]]
 local uosc_version = '5.13.0'
 
@@ -917,6 +917,7 @@ bind_command('quick-help', function()
 		{title = 'Мои закладки', hint = 'F7', value = 'script-binding uosc/bookmarks'},
 		{title = 'Повторить реплику', hint = 'Ctrl+R', value = 'script-binding sub_pause/replay'},
 		{title = hover.enabled and 'Выключить перевод по наведению' or 'Перевод по наведению', hint = 'Ctrl+I', value = 'script-message native-hover-toggle'},
+		{title = hover.pause_on_hover and 'Выключить автопаузу при наведении' or 'Автопауза при наведении', hint = 'Alt+I', value = 'script-message native-hover-toggle-pause'},
 		{title = line and 'Скрыть перевод реплики' or 'Перевести реплику', hint = 'F5', value = 'script-message native-hover-line'},
 		{title = 'Следующее слово', hint = 'Ctrl+F5', value = 'script-message native-hover-word next'},
 		{title = 'Предыдущее слово', hint = 'Ctrl+Shift+F5', value = 'script-message native-hover-word previous'},
